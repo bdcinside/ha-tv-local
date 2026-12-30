@@ -76,9 +76,12 @@ jobs:
             echo "::warning::No persistent signing key configured. This debug APK may require uninstalling the previous build."
           fi
           unset HA_TV_KEYSTORE_BASE64
-          ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath > runtime-dependencies.txt
-          grep -q 'No dependencies' runtime-dependencies.txt
-          ./gradlew --no-daemon :app:assembleDebug
+          ./gradlew --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath | tee runtime-dependencies.txt
+          if ! grep -Fxq 'No dependencies' runtime-dependencies.txt; then
+            echo "::error::The debug runtime classpath is not empty. See the dependency report immediately above."
+            exit 1
+          fi
+          ./gradlew --no-daemon --console=plain :app:assembleDebug --stacktrace
 
       - name: Verify APK manifest, runtime dependencies and architecture
         shell: bash

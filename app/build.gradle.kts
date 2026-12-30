@@ -3,6 +3,8 @@ plugins {
 }
 
 android {
+    // The app is Java-only. AGP 9 otherwise automatically adds kotlin-stdlib.
+    enableKotlin = false
     namespace = "de.bdcinside.hatvlocal"
     compileSdk = 36
 
