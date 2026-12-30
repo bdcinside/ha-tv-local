@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private LinearLayout overlay;
     private ScrollView scroll;
     private DashboardSession session;
+    private PlaybackControls playbackControls;
     private String draftHost="",draftPort="8123",status="";
     private boolean draftTls=false,connecting=false,choiceOpen=false;
     private int connectTicket;
@@ -53,6 +54,7 @@ public final class MainActivity extends Activity {
         config=new Config(this);
         draftHost=config.host;draftPort=config.port;draftTls=config.tls;
         root=new FrameLayout(this);root.setBackgroundColor(BG);
+        playbackControls=new PlaybackControls(this,()->session);playbackControls.attach(root);
         setContentView(root); immersive();
         setDreamComponent(config.dream&&config.setupDone&&!config.origin.isEmpty());
         if(config.origin.isEmpty())showServer();
@@ -130,7 +132,7 @@ public final class MainActivity extends Activity {
         if(overlay!=null){root.removeView(overlay);overlay=null;}scroll=null;focusViews.clear();
     }
     private LinearLayout newOverlay(){
-        clearOverlay();overlay=col();overlay.setBackgroundColor(BG);overlay.setPadding(dp(24),dp(16),dp(24),dp(16));
+        playbackControls.update(false);clearOverlay();overlay=col();overlay.setBackgroundColor(BG);overlay.setPadding(dp(24),dp(16),dp(24),dp(16));
         overlay.setFocusable(false);
         root.addView(overlay,new FrameLayout.LayoutParams(-1,-1));return overlay;
     }
@@ -143,6 +145,7 @@ public final class MainActivity extends Activity {
     }
     private void stopSession(){
         if(session!=null){session.close();session=null;}
+        if(playbackControls!=null)playbackControls.update(false);
     }
     private void openSession(){
         stopSession();
@@ -150,13 +153,14 @@ public final class MainActivity extends Activity {
             @Override public void catalogChanged(){
                 if(isFinishing()||session==null)return;
                 if(session.isAuthPage()&&!session.isReady()){
-                    if(mode==Mode.MENU||mode==Mode.PLAY){mode=Mode.LOGIN;clearOverlay();}
+                    if(mode==Mode.MENU||mode==Mode.PLAY){mode=Mode.LOGIN;playbackControls.update(false);clearOverlay();}
                     return;
                 }
                 if(mode==Mode.LOGIN&&session.isReady()){
                     showMenu();
                     if(!config.setupDone)chooseDream();
                 } else if(mode==Mode.MENU)renderMenu();
+                else if(mode==Mode.PLAY)playbackControls.update(true);
             }
             @Override public void status(String message){
                 status=message;
@@ -351,16 +355,20 @@ public final class MainActivity extends Activity {
     }
     private void play(){
         if(session==null||!session.isReady()||session.availableSelection().isEmpty())return;
-        mode=Mode.PLAY;clearOverlay();session.view.requestFocus();session.start();
+        mode=Mode.PLAY;clearOverlay();session.view.requestFocus();session.start();playbackControls.update(true);
     }
     private void playOne(String path){
         if(session==null||!session.isReady()||!session.hasPanel(path))return;
-        mode=Mode.PLAY;clearOverlay();session.view.requestFocus();session.showOnce(path);
+        mode=Mode.PLAY;clearOverlay();session.view.requestFocus();session.showOnce(path);playbackControls.update(true);
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
-        if(mode==Mode.PLAY&&event.getAction()==KeyEvent.ACTION_DOWN){
-            if(event.getKeyCode()==KeyEvent.KEYCODE_MENU){showMenu();return true;}
-            if(session!=null)session.interaction();
+        if(mode==Mode.PLAY){
+            if(PlaybackControls.handleKey(event,session))return true;
+            if(event.getKeyCode()==KeyEvent.KEYCODE_MENU){
+                if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)showMenu();
+                return true;
+            }
+            if(event.getAction()==KeyEvent.ACTION_DOWN&&session!=null)session.interaction();
         }
         return super.dispatchKeyEvent(event);
     }
