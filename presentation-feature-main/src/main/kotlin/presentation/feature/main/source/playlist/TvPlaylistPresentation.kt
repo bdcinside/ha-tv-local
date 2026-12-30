@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import domain.core.source.model.DashboardOriginPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -58,6 +60,7 @@ internal data class TvPlaylist(
     val paths: List<String> = emptyList(),
     val interval: Int = 30,
     val rotate: Boolean = true,
+    val hideSidebar: Boolean = false,
 )
 
 private val intervals = listOf(10, 15, 30, 60, 120, 300)
@@ -81,14 +84,79 @@ internal const val DISCOVER_DASHBOARDS = """
 })()
 """
 
-private suspend fun readCatalog(state: KioskEngineState): List<TvDashboard>? {
-    val result = withTimeoutOrNull(2_000L) {
+/** Lovelace route change without a new document or auth/WebSocket session. */
+internal const val NAVIGATE_DASHBOARD = """
+(function (path) {
+    const hass = document.querySelector('home-assistant')?.hass;
+    if (!hass?.user || !hass.panels || hass.connected === false ||
+        !/^\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(path)) return false;
+    const key = path.slice(1);
+    const panel = Object.entries(hass.panels).find(([name, p]) =>
+        p && (p.url_path || name) === key && p.component_name === 'lovelace' &&
+        (!p.require_admin || hass.user.is_admin));
+    if (!panel) return false;
+    if (location.pathname.split('/')[1] === key && hass.panelUrl === key) return true;
+    history.replaceState(history.state, '', path);
+    window.dispatchEvent(new CustomEvent('location-changed', {
+        detail: { replace: true }, bubbles: true, composed: true
+    }));
+    return true;
+})
+"""
+
+internal const val CHECK_DASHBOARD_ROUTE = """
+(function (path) {
+    const hass = document.querySelector('home-assistant')?.hass;
+    return Boolean(hass?.user && hass.connected !== false &&
+        hass.panelUrl === path.slice(1) &&
+        location.pathname.split('/')[1] === path.slice(1));
+})
+"""
+
+/** Local-only CSS. The HA layout reflows; no HA profile or server setting is modified.
+ * The two style nodes are scoped to the specific shadow roots and are reversible. */
+internal const val SET_DASHBOARD_SIDEBAR = """
+(function (hide) {
+    const app = document.querySelector('home-assistant');
+    const main = app?.shadowRoot?.querySelector('home-assistant-main');
+    const root = main?.shadowRoot;
+    if (!root) return false;
+    const drawer = root.querySelector('ha-drawer')?.shadowRoot;
+    const hass = app.hass;
+    const key = location.pathname.split('/')[1];
+    const isDashboard = Object.entries(hass?.panels || {}).some(([name, p]) =>
+        p && (p.url_path || name) === key && p.component_name === 'lovelace' &&
+        (!p.require_admin || hass.user?.is_admin));
+    const active = hide && Boolean(hass?.user) && isDashboard;
+    const setStyle = (target, id, css) => {
+        if (!target) return;
+        const old = target.querySelector('#' + id);
+        if (!active) {
+            old?.remove();
+        } else if (!old) {
+            const style = document.createElement('style');
+            style.id = id;
+            style.textContent = css;
+            target.appendChild(style);
+        }
+    };
+    setStyle(root, 'ha-tv-local-sidebar', ':host { --ha-sidebar-width: 0px !important; --ha-top-app-bar-width: 100% !important; } ha-sidebar { display: none !important; }');
+    setStyle(drawer, 'ha-tv-local-drawer', '.sidebar-shell { display: none !important; } .app-content { padding-inline-start: 0 !important; width: 100% !important; }');
+    return true;
+})
+"""
+
+private suspend fun readJs(state: KioskEngineState, script: String): String? =
+    withTimeoutOrNull(2_000L) {
         suspendCancellableCoroutine<String?> { continuation ->
-            state.evaluateJsResult(DISCOVER_DASHBOARDS) { value ->
+            state.evaluateJsResult(script) { value ->
                 if (continuation.isActive) continuation.resume(value)
             }
         }
-    } ?: return null
+    }
+
+private suspend fun readCatalog(state: KioskEngineState): List<TvDashboard>? {
+    val result = readJs(state, DISCOVER_DASHBOARDS) ?: return null
     if (result == "null" || result.length > 200_000) return null
     return runCatching {
         val panels = JSONObject(result).getJSONArray("panels")
@@ -112,6 +180,7 @@ private class PlaylistStore(context: Context, private val origin: String) {
                 .filter { panelPath.matches(it) }.distinct(),
             interval = json.optInt("interval", 30).takeIf { it in intervals } ?: 30,
             rotate = json.optBoolean("rotate", true),
+            hideSidebar = json.optBoolean("hideSidebar", false),
         )
     }.getOrDefault(TvPlaylist())
 
@@ -120,6 +189,7 @@ private class PlaylistStore(context: Context, private val origin: String) {
             .put("paths", JSONArray(playlist.paths))
             .put("interval", playlist.interval)
             .put("rotate", playlist.rotate)
+            .put("hideSidebar", playlist.hideSidebar)
         prefs.edit().putString(origin, json.toString()).apply()
     }
 }
@@ -146,6 +216,10 @@ internal fun TvPlaylistPresentation(
     var opened by remember(origin) { mutableStateOf(false) }
     var started by remember(origin) { mutableStateOf(false) }
     var paused by remember(origin) { mutableStateOf(false) }
+    var switching by remember(origin) { mutableStateOf(false) }
+    var refreshing by remember(origin) { mutableStateOf(false) }
+    var refreshRevision by remember(origin) { mutableLongStateOf(0L) }
+    val scope = rememberCoroutineScope()
     var interactionRevision by remember { mutableLongStateOf(0L) }
     val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -167,13 +241,65 @@ internal fun TvPlaylistPresentation(
     val currentPanel = panelOf(webViewState.currentUrl)
 
     fun show(path: String) {
-        if (!ready || path !in available || !panelPath.matches(path)) return
+        if (!ready || switching || refreshing || path !in available || !panelPath.matches(path)) return
         val target = origin + path
-        if (DashboardOriginPolicy.allows(origin, target)) {
-            interactionRevision++
-            // HA resolves the default accessible view itself; no hardcoded /0 or view name.
-            webViewState.navigateTo(target)
+        if (!DashboardOriginPolicy.allows(origin, target) ||
+            !DashboardOriginPolicy.allows(origin, webViewState.currentUrl)) return
+        interactionRevision++
+        if (panelOf(webViewState.currentUrl) == path) return
+        val previousPanel = panelOf(webViewState.currentUrl)
+        val generation = webViewState.rendererGeneration
+        switching = true
+        scope.launch {
+            try {
+                if (!DashboardOriginPolicy.allows(origin, webViewState.url)) return@launch
+                val argument = JSONObject.quote(path)
+                val sent = readJs(webViewState, "$NAVIGATE_DASHBOARD($argument)") == "true"
+                // A stale or inaccessible panel is rejected by the page (no reload fallback).
+                if (!sent) return@launch
+                // Confirm HA's own route state, rather than only the changed browser URL.
+                val confirmed = withTimeoutOrNull(3_500L) {
+                    var accepted = false
+                    repeat(8) {
+                        if (readJs(webViewState, "$CHECK_DASHBOARD_ROUTE($argument)") == "true") {
+                            accepted = true
+                            return@withTimeoutOrNull accepted
+                        }
+                        delay(250)
+                    }
+                    accepted
+                } == true
+                if (confirmed) {
+                    if (DashboardOriginPolicy.allows(origin, webViewState.currentUrl) &&
+                        webViewState.rendererGeneration == generation &&
+                        panelOf(webViewState.currentUrl) != path) webViewState.currentUrl = target
+                    return@launch
+                }
+                // Compatibility fallback only if still on the same origin and no unrelated
+                // navigation, login, renderer restart or connection failure intervened.
+                val current = panelOf(webViewState.currentUrl)
+                if (ready && foreground && !webViewState.isLoading && !webViewState.isError &&
+                    webViewState.rendererGeneration == generation &&
+                    DashboardOriginPolicy.allows(origin, webViewState.currentUrl) &&
+                    DashboardOriginPolicy.allows(origin, webViewState.url) &&
+                    (current == previousPanel || current == path)) {
+                    webViewState.navigateTo(target)
+                }
+            } finally {
+                switching = false
+            }
         }
+    }
+
+    fun refresh() {
+        if (!ready || switching || refreshing || webViewState.isLoading ||
+            !DashboardOriginPolicy.allows(origin, webViewState.currentUrl)) return
+        refreshing = true
+        ready = false
+        refreshRevision++
+        // Explicit refresh only: HA re-fetches its panel registry in the existing login session.
+        // Keep the native menu, selected paths and order intact.
+        webViewState.reload()
     }
 
     fun next(direction: Int) {
@@ -184,14 +310,32 @@ internal fun TvPlaylistPresentation(
     }
 
     // Poll local in-memory frontend metadata; on login, redirects and page loads, do not rotate.
-    LaunchedEffect(origin, webViewState.rendererGeneration, webViewState.isLoading, webViewState.isError, foreground) {
+    LaunchedEffect(origin, webViewState.rendererGeneration, webViewState.isLoading, webViewState.isError, foreground, refreshRevision) {
         ready = false
         if (!foreground || webViewState.isLoading || webViewState.isError) return@LaunchedEffect
+        // Allow the reload callback to start before reading the old document.
+        if (refreshing) delay(400)
         while (true) {
+            if (webViewState.isLoading || webViewState.isError) break
             val result = readCatalog(webViewState)
             ready = result != null
-            if (result != null) catalog = result
+            if (result != null) {
+                catalog = result
+                refreshing = false
+                // Also reapplies the preference after HA reconstructs its layout.
+                readJs(webViewState, "$SET_DASHBOARD_SIDEBAR(${config.hideSidebar})")
+            }
             delay(2_000)
+        }
+    }
+
+    LaunchedEffect(config.hideSidebar, ready, currentPanel, webViewState.rendererGeneration) {
+        if (ready) readJs(webViewState, "$SET_DASHBOARD_SIDEBAR(${config.hideSidebar})")
+    }
+    LaunchedEffect(refreshing) {
+        if (refreshing) {
+            delay(15_000)
+            refreshing = false
         }
     }
 
@@ -210,10 +354,10 @@ internal fun TvPlaylistPresentation(
     BackHandler(enabled = ready && !opened) { opened = true }
 
     LaunchedEffect(
-        ready, foreground, occupied, opened, paused, config, activePaths, currentPanel,
+        ready, foreground, occupied, opened, paused, switching, refreshing, config, activePaths, currentPanel,
         webViewState.isLoading, webViewState.isError, interactionRevision,
     ) {
-        if (!ready || !foreground || occupied || opened || paused || !config.rotate ||
+        if (!ready || !foreground || occupied || opened || paused || switching || refreshing || !config.rotate ||
             activePaths.size < 2 || webViewState.isLoading || webViewState.isError) return@LaunchedEffect
         delay(config.interval * 1_000L)
         next(1)
@@ -223,11 +367,14 @@ internal fun TvPlaylistPresentation(
         TvPlaylistDialog(
             catalog = catalog,
             config = config,
-            ready = ready,
+            ready = ready && !switching && !refreshing,
+            refreshing = refreshing,
+            switching = switching,
             paused = paused,
             currentPanel = currentPanel,
             onConfig = ::save,
             onPause = { paused = !paused },
+            onRefresh = ::refresh,
             onShow = { path -> show(path); opened = false },
             onStep = { direction -> next(direction); opened = false },
             onStart = {
@@ -246,10 +393,13 @@ private fun TvPlaylistDialog(
     catalog: List<TvDashboard>,
     config: TvPlaylist,
     ready: Boolean,
+    refreshing: Boolean,
+    switching: Boolean,
     paused: Boolean,
     currentPanel: String?,
     onConfig: (TvPlaylist) -> Unit,
     onPause: () -> Unit,
+    onRefresh: () -> Unit,
     onShow: (String) -> Unit,
     onStep: (Int) -> Unit,
     onStart: () -> Unit,
@@ -288,10 +438,13 @@ private fun TvPlaylistDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("HA TV Local · Dashboards", style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = onRefresh, enabled = ready, modifier = Modifier.remoteFocus()) { Text("Aktualisieren") }
                     OutlinedButton(onClick = onSettings, modifier = Modifier.remoteFocus()) { Text("Einstellungen") }
                     OutlinedButton(onClick = onClose, modifier = Modifier.focusRequester(focus).remoteFocus()) { Text("Schließen") }
                 }
-                if (!ready) Text("Bitte zuerst in Home Assistant anmelden. Die Liste wird automatisch aktualisiert.")
+                if (refreshing) Text("Dashboard-Liste wird aktualisiert …")
+                else if (switching) Text("Dashboard wird gewechselt …")
+                else if (!ready) Text("Warte auf die Verbindung zu Home Assistant. Die Liste wird automatisch aktualisiert.")
                 else if (catalog.isEmpty()) Text("Keine zugänglichen HA-Dashboards gefunden.")
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Checkbox(checked = config.rotate, onCheckedChange = { onConfig(config.copy(rotate = it)) }, modifier = Modifier.remoteFocus())
@@ -334,10 +487,13 @@ private fun TvPlaylistDialog(
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onStep(-1) }, enabled = ready && active.isNotEmpty(), modifier = Modifier.remoteFocus()) { Text("Zurück") }
                     OutlinedButton(onClick = { onStep(1) }, enabled = ready && active.isNotEmpty(), modifier = Modifier.remoteFocus()) { Text("Weiter") }
-                    Spacer(Modifier.weight(1f))
+                    Checkbox(checked = config.hideSidebar,
+                        onCheckedChange = { onConfig(config.copy(hideSidebar = it)) },
+                        modifier = Modifier.remoteFocus())
+                    Text("HA-Navigation ausblenden", modifier = Modifier.weight(1f))
                     Button(onClick = onStart, enabled = ready && active.isNotEmpty(), modifier = Modifier.remoteFocus()) { Text("Playlist starten") }
                 }
             }
