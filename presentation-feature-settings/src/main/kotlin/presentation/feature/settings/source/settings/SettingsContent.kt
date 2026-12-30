@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import domain.core.source.model.AutoRebootModel
 import domain.core.source.model.CameraSourceModel
+import domain.core.source.model.DashboardOriginPolicy
 import domain.core.source.model.DockPositionModel
 import domain.core.source.model.HomeAssistantInstanceModel
 import domain.core.source.model.InteractionModel
@@ -1055,35 +1056,21 @@ internal fun WebKioskSection(
     onValidationChange: (Boolean) -> Unit,
 ) {
     var dashboardUrl by remember { mutableStateOf(state.dashboardUrls?.dashboardUrl ?: "http://") }
-    var whitelistUrl by remember { mutableStateOf(state.dashboardUrls?.whitelistUrl ?: "http://") }
-    var trustAllSsl by remember { mutableStateOf(state.dashboardUrls?.trustAllSsl ?: false) }
-
     LaunchedEffect(state.dashboardUrls) {
         state.dashboardUrls?.let {
             dashboardUrl = it.dashboardUrl
-            whitelistUrl = it.whitelistUrl
-            trustAllSsl = it.trustAllSsl
         }
     }
 
-    LaunchedEffect(dashboardUrl, whitelistUrl, trustAllSsl) {
-        if (!state.isLoading) {
+    val dashboardRegex = remember { Regex("^https?://.+") }
+    val isDashboardOk = DashboardOriginPolicy.origin(dashboardUrl.trim()) != null
+    LaunchedEffect(dashboardUrl, state.isLoading) {
+        if (!state.isLoading && isDashboardOk) {
             kotlinx.coroutines.delay(1000)
-            onIntent(SettingsIntent.OnSetDashboardIntent(dashboardUrl, whitelistUrl, trustAllSsl))
+            onIntent(SettingsIntent.OnSetDashboardIntent(dashboardUrl.trim(), "", false))
         }
     }
-
-    // Regex patterns for validation (from architectural requirements)
-    val dashboardRegex = remember { Regex("^(https?://)?([\\da-z\\.-]+)(:[0-9]{1,5})?([/\\w \\.-]*)*\\/?$") }
-    val whitelistRegex = remember { Regex("^([a-zA-Z0-9_\\-\\.\\s,]*)$") }
-
-    // Report validation state: Dashboard URL is mandatory,
-    // White List is optional but must match Regex if filled.
-    LaunchedEffect(dashboardUrl, whitelistUrl) {
-        val isDashboardOk = dashboardRegex.matches(dashboardUrl)
-        val isWhitelistOk = whitelistUrl.isEmpty() || whitelistRegex.matches(whitelistUrl)
-        onValidationChange(isDashboardOk && isWhitelistOk)
-    }
+    LaunchedEffect(isDashboardOk) { onValidationChange(isDashboardOk) }
 
     Column(verticalArrangement = Arrangement.spacedBy(Theme.spacing.sizeL)) {
         SectionItem(title = stringResource(R.string.settings_web_kiosk))
@@ -1096,21 +1083,6 @@ internal fun WebKioskSection(
             iconBackgroundColor = Theme.color.brand,
             iconForegroundColor = Theme.color.inkMain,
             validationRegex = dashboardRegex,
-            keyboardOptions =
-            KeyboardOptions(
-                imeAction = ImeAction.Next,
-                keyboardType = KeyboardType.Uri,
-                autoCorrect = false,
-            ),
-        )
-        TextInputListItem(
-            initialText = whitelistUrl,
-            onTextChanged = { whitelistUrl = it },
-            placeholder = stringResource(R.string.url_configuration_whitelist_placeholder),
-            icon = IcWebProtected24,
-            iconBackgroundColor = Theme.color.brand,
-            iconForegroundColor = Theme.color.inkMain,
-            validationRegex = whitelistRegex,
             keyboardOptions =
             KeyboardOptions(
                 imeAction = ImeAction.Done,
@@ -1130,10 +1102,6 @@ internal fun WebKioskSection(
         ) {
             if (!state.isDiscovering) onIntent(SettingsIntent.OnDiscoverHomeAssistantIntent)
         }
-        WebEngineListItem(
-            currentEngine = state.webEngine,
-            onEngineSelected = { engine -> onIntent(SettingsIntent.OnSetWebEngineIntent(engine)) },
-        )
         SimpleListItem(
             text = stringResource(R.string.settings_application),
             iconBackgroundColor = Theme.color.brand,
@@ -1143,24 +1111,6 @@ internal fun WebKioskSection(
             onIntent(SettingsIntent.OnApplicationIntent)
         }
 
-        ToggleListItem(
-            text = stringResource(R.string.settings_auto_return),
-            subtitle = stringResource(R.string.hint_auto_return),
-            icon = IcRefresh24,
-            iconBackgroundColor = Theme.color.brand,
-            iconForegroundColor = Theme.color.inkMain,
-            isChecked = state.isAutoReturnEnabled,
-            onCheckedChange = { onIntent(SettingsIntent.OnSetAutoReturnIntent(it)) },
-        )
-        ToggleListItem(
-            text = stringResource(R.string.settings_trust_ssl),
-            subtitle = stringResource(R.string.hint_trust_ssl),
-            icon = IcWebProtected24,
-            iconBackgroundColor = Theme.color.brand,
-            iconForegroundColor = Theme.color.inkMain,
-            isChecked = trustAllSsl,
-            onCheckedChange = { trustAllSsl = it },
-        )
     }
 }
 

@@ -9,7 +9,7 @@
 
     <!-- Onboarding Slide 3 -->
     <string name="onboarding_slide_3_title">URL Configuration</string>
-    <string name="onboarding_slide_3_description">Enter Dashboard URL and setup White list.</string>
+    <string name="onboarding_slide_3_description">Enter your local Home Assistant URL using its private IPv4 address.</string>
 
     <!-- Onboarding Slide 4 -->
     <string name="onboarding_slide_4_title">Ready to go</string>
@@ -117,6 +117,7 @@
 
     <!-- Errors -->
     <string name="error_title">Error</string>
+    <string name="error_local_dashboard_url">Enter a local HTTP or HTTPS URL with a private IPv4 address.</string>
     <string name="error_unknown">An unknown error occurred</string>
     <string name="error_network">Network error. Please check your connection</string>
     <string name="error_database">Database error occurred</string>

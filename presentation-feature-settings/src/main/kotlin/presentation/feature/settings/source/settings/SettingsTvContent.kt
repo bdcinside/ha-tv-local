@@ -46,12 +46,10 @@ import presentation.core.styling.core.Theme
 import presentation.core.styling.source.theme.AppTheme
 import presentation.core.ui.source.kit.atom.gradient.backgroundGradient
 import presentation.core.ui.source.kit.atom.icon.IcApp24
-import presentation.core.ui.source.kit.atom.icon.IcCamera24
 import presentation.core.ui.source.kit.atom.icon.IcDim24
 import presentation.core.ui.source.kit.atom.icon.IcDock24
 import presentation.core.ui.source.kit.atom.icon.IcForward24
 import presentation.core.ui.source.kit.atom.icon.IcRefresh24
-import presentation.core.ui.source.kit.atom.icon.IcSensor24
 import presentation.core.ui.source.kit.atom.icon.IcTheme24
 import presentation.core.ui.source.kit.atom.icon.IcTimeout24
 import presentation.core.ui.source.kit.atom.icon.IcWeb24
@@ -75,11 +73,8 @@ private const val SETTINGS_TV_DETAIL_WEIGHT = 0.62f
  * @since 1.2.0
  */
 private enum class SettingsSectionTab(val titleRes: Int, val icon: ImageVector) {
-    MoveDetector(R.string.settings_move_detector, IcSensor24),
-    Streaming(R.string.settings_streaming, IcCamera24),
     Screensaver(R.string.settings_screensaver, IcDim24),
     AutoReboot(R.string.settings_auto_reboot, IcTimeout24),
-    Mqtt(R.string.settings_mqtt, IcWebProtected24),
     WebKiosk(R.string.settings_web_kiosk, IcWeb24),
     WebViewRefresh(R.string.settings_webview_refresh, IcRefresh24),
     Resilience(R.string.settings_resilience, IcWebProtected24),
@@ -115,7 +110,7 @@ internal fun SettingsTvContent(
     onIntent: (SettingsIntent) -> Unit,
     overscan: Dp,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(SettingsSectionTab.MoveDetector) }
+    var selectedTab by rememberSaveable { mutableStateOf(SettingsSectionTab.WebKiosk) }
 
     // D-pad users have no cursor: without an explicit starting target the first remote press is
     // spent only pulling focus into the screen. Seed focus onto the section list once (see the
@@ -133,17 +128,6 @@ internal fun SettingsTvContent(
     LaunchedEffect(selectedTab) {
         runCatching { rowBringIntoView.getValue(selectedTab).bringIntoView() }
     }
-
-    // The MQTT toggle is gated on dashboard validity. On mobile that flag is lifted out of
-    // WebKioskSection, but here only one section is mounted at a time, so WebKioskSection may be
-    // absent when MQTT is shown. Derive validity straight from state instead of via composition.
-    val dashboardRegex = remember { Regex("^(https?://)?([\\da-z\\.-]+)(:[0-9]{1,5})?([/\\w \\.-]*)*\\/?$") }
-    val whitelistRegex = remember { Regex("^([a-zA-Z0-9_\\-\\.\\s,]*)$") }
-    val isDashboardValid =
-        state.dashboardUrls?.let {
-            dashboardRegex.matches(it.dashboardUrl) &&
-                (it.whitelistUrl.isEmpty() || whitelistRegex.matches(it.whitelistUrl))
-        } ?: false
 
     Column(
         modifier =
@@ -243,11 +227,8 @@ internal fun SettingsTvContent(
                 verticalArrangement = Arrangement.spacedBy(Theme.spacing.sizeL),
             ) {
                 when (selectedTab) {
-                    SettingsSectionTab.MoveDetector -> MoveDetectorSection(state, onIntent)
-                    SettingsSectionTab.Streaming -> StreamingSection(state, onIntent)
                     SettingsSectionTab.Screensaver -> ScreensaverSection(state, onIntent)
                     SettingsSectionTab.AutoReboot -> AutoRebootSection(state, onIntent)
-                    SettingsSectionTab.Mqtt -> MqttSection(state, onIntent, isDashboardValid)
                     SettingsSectionTab.WebKiosk -> WebKioskSection(state, onIntent) {}
                     SettingsSectionTab.WebViewRefresh -> WebViewRefreshSection(state, onIntent)
                     SettingsSectionTab.Resilience -> ResilienceSection(state, onIntent)

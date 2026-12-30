@@ -66,7 +66,7 @@ jobs:
           fi
           ./gradlew --no-daemon :presentation-core-application:assembleFossTvDebug
 
-      - name: Inspect APK ABI and prepare test artifact
+      - name: Inspect APK permissions and ABI and prepare test artifact
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -74,6 +74,9 @@ jobs:
           import shutil
           import zipfile
           import hashlib
+          import os
+          import re
+          import subprocess
           apks = list(Path("presentation-core-application/build/outputs/apk/foss/tv/debug").rglob("*.apk"))
           if not apks:
               # AGP can combine flavor dimensions into a single output directory.
@@ -81,6 +84,29 @@ jobs:
           if len(apks) != 1:
               raise SystemExit(f"Expected one TV debug APK, got {apks}")
           apk = apks[0]
+          aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0/aapt"
+          permissions = subprocess.check_output([str(aapt), "dump", "permissions", str(apk)], text=True)
+          print(permissions)
+          requested = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", permissions))
+          denied = {
+              "android.permission.CAMERA",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.SYSTEM_ALERT_WINDOW",
+              "android.permission.WRITE_SETTINGS",
+          }
+          forbidden = requested.intersection(denied) | {p for p in requested if p.startswith("android.permission.FOREGROUND_SERVICE")}
+          if forbidden:
+              raise SystemExit(f"APK requests forbidden permissions: {sorted(forbidden)}")
+          if "android.permission.INTERNET" not in requested:
+              raise SystemExit("Unable to confirm dashboard INTERNET permission")
+          manifest = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True)
+          for component in ("presentation.core.platform.source.service.MotionService",
+                            "presentation.core.platform.source.service.MqttService",
+                            "presentation.core.platform.source.receiver.ApplicationDeviceAdminReceiver"):
+              if component in manifest:
+                  raise SystemExit(f"Disabled component present in final APK: {component}")
           with zipfile.ZipFile(apk) as z:
               abis = sorted({n.split("/")[1] for n in z.namelist()
                              if n.startswith("lib/") and n.endswith(".so")})
@@ -92,6 +118,7 @@ jobs:
           target = out / "HA-TV-Local-debug.apk"
           shutil.copyfile(apk, target)
           shutil.copyfile("runtime-dependencies.txt", out / "runtime-dependencies.txt")
+          (out / "manifest-permissions.txt").write_text(permissions)
           (out / "SHA256SUMS.txt").write_text(hashlib.sha256(target.read_bytes()).hexdigest() + "  " + target.name + "\n")
           PY
 

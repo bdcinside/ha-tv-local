@@ -1,8 +1,5 @@
 package presentation.feature.main.source.main
 
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -32,10 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -46,7 +41,6 @@ import domain.core.source.model.DockPositionModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
-import presentation.core.platform.source.service.MotionService
 import presentation.core.styling.core.FormFactor
 import presentation.core.styling.core.LocalFormFactor
 import presentation.core.styling.core.Theme
@@ -71,7 +65,7 @@ import kotlin.math.roundToInt
  * The internal layout implementation for the Main screen.
  *
  * It orchestrates the [KioskWebView], the motion-activated FAB, and the [SideBar] drawer.
- * It also handles immersive mode management and motion detection service lifecycle.
+ * It also handles immersive mode management.
  *
  * @param state The current [MainState].
  * @param onIntent Callback to dispatch [MainIntent] to the ViewModel. Supported actions include:
@@ -97,7 +91,6 @@ internal fun MainContent(
     engineCommands: ReceiveChannel<EngineCommand> = remember { Channel() },
     onUserInteraction: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val isTv = LocalFormFactor.current == FormFactor.TV
 
     var isOpened by remember { mutableStateOf(false) }
@@ -133,14 +126,6 @@ internal fun MainContent(
 
     LaunchedEffect(Unit) {
         onIntent(MainIntent.OnLoadIntent)
-    }
-
-    LaunchedEffect(state.isMoveDetectorEnabled, state.isStreamingEnabled) {
-        if (state.isMoveDetectorEnabled || state.isStreamingEnabled) {
-            startSelectedService(context)
-        } else {
-            stopSelectedService(context)
-        }
     }
 
     LaunchedEffect(state.dashboardUrls) {
@@ -391,32 +376,6 @@ internal fun MainContent(
 
         DarkOverlay(isVisible = state.isDarkOverlayVisible)
     }
-}
-
-/**
- * Starts the [MotionService] as a foreground service for camera-based motion detection.
- *
- * @param context The Android [Context] used to start the service.
- * @since 0.0.1
- */
-private fun startSelectedService(context: Context) {
-    val intent = Intent(context, MotionService::class.java)
-    try {
-        ContextCompat.startForegroundService(context, intent)
-    } catch (e: Exception) {
-        Toast.makeText(context, "SWW", Toast.LENGTH_LONG).show()
-    }
-}
-
-/**
- * Stops the [MotionService] foreground service.
- *
- * @param context The Android [Context] used to stop the service.
- * @since 0.0.1
- */
-private fun stopSelectedService(context: Context) {
-    val intent = Intent(context, MotionService::class.java)
-    context.stopService(intent)
 }
 
 /**

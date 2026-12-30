@@ -1,7 +1,6 @@
 package presentation.feature.host.source.host
 
 import android.animation.ValueAnimator
-import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -15,14 +14,12 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import domain.core.source.model.InteractionModel
 import domain.usecase.api.source.usecase.configuration.ObserveInteractionUseCase
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -31,7 +28,6 @@ import org.orbitmvi.orbit.compose.collectSideEffect
 import presentation.core.navigation.impl.source.host.NavigationHost
 import presentation.core.platform.source.command.RemoteCommandBus
 import presentation.core.platform.source.config.AppConfig
-import presentation.core.platform.source.service.MqttService
 import presentation.core.styling.core.FormFactor
 import presentation.core.styling.core.LocalFormFactor
 import presentation.core.styling.core.LocalWindowSizeClass
@@ -58,7 +54,6 @@ public class HostActivity : AppCompatActivity() {
     private val viewModel: HostViewModel by inject()
     private val appConfig: AppConfig by inject()
     private val remoteCommandBus: RemoteCommandBus by inject()
-    private var autoReturnJob: Job? = null
     private val observeInteractionUseCase: ObserveInteractionUseCase by inject()
 
     // Volume-gesture state. Read and written only from dispatchKeyEvent (main thread).
@@ -83,42 +78,12 @@ public class HostActivity : AppCompatActivity() {
         observeVolumeGestureSettings()
     }
 
-    override fun onStart() {
-        super.onStart()
-        ContextCompat.startForegroundService(this, Intent(this, MqttService::class.java))
-    }
-
     override fun onResume() {
         super.onResume()
-        autoReturnJob?.cancel()
-        autoReturnJob = null
         hideSystemUI()
     }
 
-    /**
-     * Schedules an auto-return to the kiosk when the activity is fully hidden
-     * (e.g., an external app was launched from the control drawer or MQTT).
-     *
-     * Uses [onStop] instead of [onPause] to avoid triggering for partial occlusion
-     * (permission dialogs, system prompts). The delayed [Intent] brings [HostActivity]
-     * back to the foreground via [Intent.FLAG_ACTIVITY_REORDER_TO_FRONT].
-     *
-     * Requires `SYSTEM_ALERT_WINDOW` permission for background activity starts on API 29+.
-     */
-    override fun onStop() {
-        super.onStop()
-        if (!viewModel.container.stateFlow.value.isAutoReturnEnabled) return
-        autoReturnJob = lifecycleScope.launch {
-            delay(AUTO_RETURN_DELAY_MS)
-            val intent = Intent(this@HostActivity, HostActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            startActivity(intent)
-        }
-    }
-
     override fun onDestroy() {
-        autoReturnJob?.cancel()
         splashScreen = null
         super.onDestroy()
     }
@@ -353,9 +318,6 @@ public class HostActivity : AppCompatActivity() {
 
         /** The artificial delay before dismissing the splash screen after the destination is decided. */
         const val SPLASH_DISMISS_DELAY = 1500L
-
-        /** Delay before auto-returning to the kiosk after the activity is stopped. */
-        const val AUTO_RETURN_DELAY_MS = 30_000L
 
         /**
          * Hidden D-pad "Konami" sequence that opens the control drawer on TV. Uses only

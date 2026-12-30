@@ -2,35 +2,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Network permissions for dashboard loading and MQTT communication -->
+    <!-- Local dashboard only. Explicit removal markers override library manifests. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
-    
-    <!-- Camera access for motion detection via CameraX and WebRTC camera streams -->
-    <uses-permission android:name="android.permission.CAMERA" />
-
-    <!-- Required for WebRTC: RTCPeerConnection negotiates audio tracks in SDP even for
-         receive-only camera streams; without this the ICE/DTLS handshake silently fails -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    
-    <!-- Foreground service permissions for background monitoring and connectivity -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    
-    <!-- System events and window management -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-
-    <!-- Exact alarm scheduling for auto reboot -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-
-    <!-- Protected permission for screen brightness management -->
-    <uses-permission
-        android:name="android.permission.WRITE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" tools:node="remove" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
 
     <!-- External USB (UVC) webcam support for the "External" camera choice. Kept optional so the
          app stays installable on devices without USB host / an external camera. tools:replace
@@ -55,20 +41,6 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
         </intent>
-        <!--
-            Onboarding probes these Settings screens with resolveActivity(...) to hide the row on
-            devices (TV boxes / stripped ROMs) that lack them. Under API 30+ package visibility the
-            probe would otherwise return null even where the screen exists, silently dropping a
-            required permission from the completion gate. Declaring the intents keeps the probe honest.
-        -->
-        <intent>
-            <action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" />
-            <data android:scheme="package" />
-        </intent>
-        <intent>
-            <action android:name="android.settings.action.MANAGE_WRITE_SETTINGS" />
-            <data android:scheme="package" />
-        </intent>
     </queries>
 
     <application
@@ -82,19 +54,6 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.App.Starting">
-
-        <!-- Handles device administration policies (e.g., remote lock) -->
-        <receiver
-            android:name="presentation.core.platform.source.receiver.ApplicationDeviceAdminReceiver"
-            android:exported="true"
-            android:permission="android.permission.BIND_DEVICE_ADMIN">
-            <meta-data
-                android:name="android.app.device_admin"
-                android:resource="@xml/device_admin_receiver" />
-            <intent-filter>
-                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-            </intent-filter>
-        </receiver>
 
         <!-- Handles scheduled auto reboot alarms and reschedules on boot -->
         <receiver
@@ -124,22 +83,6 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-
-        <!-- Persistent service for camera-based motion detection -->
-        <service
-            android:name="presentation.core.platform.source.service.MotionService"
-            android:exported="false"
-            android:foregroundServiceType="camera" />
-
-        <!-- Persistent service for MQTT telemetry and control -->
-        <service
-            android:name="presentation.core.platform.source.service.MqttService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="MQTT connection for device telemetry and control" />
-        </service>
 
     </application>
 
