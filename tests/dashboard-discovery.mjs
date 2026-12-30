@@ -35,7 +35,7 @@ console.log("PASS: login state, Lovelace panel selection, administrator filterin
 const getScript = (name) => source.match(new RegExp(name + ' = """([\\s\\S]*?)"""'))[1];
 const navigate = getScript("NAVIGATE_DASHBOARD");
 const checkRoute = getScript("CHECK_DASHBOARD_ROUTE");
-const sidebar = getScript("SET_DASHBOARD_SIDEBAR");
+const sidebar = getScript("SET_DASHBOARD_CHROME");
 const hass = { user: { is_admin: false }, connected: true, panels, panelUrl: "lovelace" };
 const location = { pathname: "/lovelace/0" };
 const changes = [];
@@ -94,12 +94,17 @@ function mockRoot(children = {}) {
   };
 }
 const drawer = mockRoot();
-const root = mockRoot({ "ha-drawer": { shadowRoot: drawer } });
+const dashboard = mockRoot();
+const lovelace = { shadowRoot: mockRoot({ "hui-root": { shadowRoot: dashboard } }) };
+const resolver = mockRoot({ "ha-panel-lovelace": lovelace });
+const root = mockRoot({ "ha-drawer": { shadowRoot: drawer }, "partial-panel-resolver": resolver });
 app.shadowRoot = mockRoot({ "home-assistant-main": { shadowRoot: root } });
 context.document.createElement = tag => { assert.equal(tag, "style"); return {}; };
 assert.equal(invoke(sidebar, true), true);
 assert.match(root.styles.get("ha-tv-local-sidebar").textContent, /--ha-sidebar-width: 0px/);
 assert.match(drawer.styles.get("ha-tv-local-drawer").textContent, /padding-inline-start: 0/);
+assert.match(dashboard.styles.get("ha-tv-local-header").textContent, /div:not\(\.edit-mode\) > \.header \{ display: none/);
+assert.match(dashboard.styles.get("ha-tv-local-header").textContent, /hui-view-container \{ padding-top: 0/);
 const style = root.styles.get("ha-tv-local-sidebar");
 assert.equal(invoke(sidebar, true), true);
 assert.equal(root.styles.size, 1);
@@ -107,12 +112,14 @@ assert.equal(root.styles.get("ha-tv-local-sidebar"), style);
 assert.equal(invoke(sidebar, false), true);
 assert.equal(root.styles.size, 0);
 assert.equal(drawer.styles.size, 0);
+assert.equal(dashboard.styles.size, 0);
 invoke(sidebar, true);
 location.pathname = "/config";
 invoke(sidebar, true);
 assert.equal(root.styles.size, 0, "never hide navigation on settings");
 assert.equal(drawer.styles.size, 0);
+assert.equal(dashboard.styles.size, 0);
 for (const js of [navigate, checkRoute, sidebar]) {
   assert.ok(!/localStorage|access_token|fetch\(|WebSocket|XMLHttpRequest/.test(js));
 }
-console.log("PASS: internal route, no repeated same-panel navigation, path and permission checks, router acknowledgement, reversible sidebar CSS, no network/credential API");
+console.log("PASS: internal route, no repeated same-panel navigation, path and permission checks, router acknowledgement, reversible sidebar and header CSS, no network/credential API");

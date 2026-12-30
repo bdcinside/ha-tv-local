@@ -114,14 +114,17 @@ internal const val CHECK_DASHBOARD_ROUTE = """
 """
 
 /** Local-only CSS. The HA layout reflows; no HA profile or server setting is modified.
- * The two style nodes are scoped to the specific shadow roots and are reversible. */
-internal const val SET_DASHBOARD_SIDEBAR = """
+ * Style nodes are scoped to the specific shadow roots and are reversible. */
+internal const val SET_DASHBOARD_CHROME = """
 (function (hide) {
     const app = document.querySelector('home-assistant');
     const main = app?.shadowRoot?.querySelector('home-assistant-main');
     const root = main?.shadowRoot;
     if (!root) return false;
     const drawer = root.querySelector('ha-drawer')?.shadowRoot;
+    const resolver = root.querySelector('partial-panel-resolver');
+    const lovelace = resolver?.querySelector('ha-panel-lovelace');
+    const dashboard = lovelace?.shadowRoot?.querySelector('hui-root')?.shadowRoot;
     const hass = app.hass;
     const key = location.pathname.split('/')[1];
     const isDashboard = Object.entries(hass?.panels || {}).some(([name, p]) =>
@@ -142,6 +145,11 @@ internal const val SET_DASHBOARD_SIDEBAR = """
     };
     setStyle(root, 'ha-tv-local-sidebar', ':host { --ha-sidebar-width: 0px !important; --ha-top-app-bar-width: 100% !important; } ha-sidebar { display: none !important; }');
     setStyle(drawer, 'ha-tv-local-drawer', '.sidebar-shell { display: none !important; } .app-content { padding-inline-start: 0 !important; width: 100% !important; }');
+    // The toolbar is fixed; its separate view padding must also be removed.
+    // Keep edit controls visible if HA enters edit mode. No profile setting changes.
+    setStyle(dashboard, 'ha-tv-local-header',
+        'div:not(.edit-mode) > .header { display: none !important; } ' +
+        'div:not(.edit-mode) > hui-view-container { padding-top: 0 !important; --header-height: 0px; }');
     return true;
 })
 """
@@ -323,14 +331,14 @@ internal fun TvPlaylistPresentation(
                 catalog = result
                 refreshing = false
                 // Also reapplies the preference after HA reconstructs its layout.
-                readJs(webViewState, "$SET_DASHBOARD_SIDEBAR(${config.hideSidebar})")
+                readJs(webViewState, "$SET_DASHBOARD_CHROME(${config.hideSidebar})")
             }
             delay(2_000)
         }
     }
 
     LaunchedEffect(config.hideSidebar, ready, currentPanel, webViewState.rendererGeneration) {
-        if (ready) readJs(webViewState, "$SET_DASHBOARD_SIDEBAR(${config.hideSidebar})")
+        if (ready) readJs(webViewState, "$SET_DASHBOARD_CHROME(${config.hideSidebar})")
     }
     LaunchedEffect(refreshing) {
         if (refreshing) {
@@ -493,7 +501,7 @@ private fun TvPlaylistDialog(
                     Checkbox(checked = config.hideSidebar,
                         onCheckedChange = { onConfig(config.copy(hideSidebar = it)) },
                         modifier = Modifier.remoteFocus())
-                    Text("HA-Navigation ausblenden", modifier = Modifier.weight(1f))
+                    Text("Nur Dashboard anzeigen", modifier = Modifier.weight(1f))
                     Button(onClick = onStart, enabled = ready && active.isNotEmpty(), modifier = Modifier.remoteFocus()) { Text("Playlist starten") }
                 }
             }
