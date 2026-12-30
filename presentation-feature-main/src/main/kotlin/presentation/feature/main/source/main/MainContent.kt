@@ -41,6 +41,10 @@ import domain.core.source.model.DockPositionModel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import domain.core.source.model.DashboardOriginPolicy
+import presentation.feature.main.source.playlist.TvPlaylistPresentation
 import presentation.core.styling.core.FormFactor
 import presentation.core.styling.core.LocalFormFactor
 import presentation.core.styling.core.Theme
@@ -90,6 +94,7 @@ internal fun MainContent(
     openDrawerTrigger: Int = 0,
     engineCommands: ReceiveChannel<EngineCommand> = remember { Channel() },
     onUserInteraction: () -> Unit = {},
+    remoteInteractions: Flow<Unit> = emptyFlow(),
 ) {
     val isTv = LocalFormFactor.current == FormFactor.TV
 
@@ -98,7 +103,7 @@ internal fun MainContent(
     // TV: the touchless key combo (via RemoteCommandBus -> OpenDrawerEffect) raises this
     // trigger to open the control drawer, since there is no FAB to tap.
     LaunchedEffect(openDrawerTrigger) {
-        if (openDrawerTrigger > 0) isOpened = true
+        if (!isTv && openDrawerTrigger > 0) isOpened = true
     }
 
     // TV: BACK closes the open drawer (there is no scrim to tap). Enabled only while the
@@ -151,10 +156,11 @@ internal fun MainContent(
                 // Assigning `url` rather than calling reload() is the difference that matters for both
                 // navigation actions — the whole point is to discard the page currently shown.
                 EngineCommand.Action.NAVIGATE_HOME ->
-                    homeUrl?.let { home -> webViewState.url = home }
+                    homeUrl?.let { home -> webViewState.navigateTo(home) }
 
                 EngineCommand.Action.NAVIGATE ->
-                    command.value.takeIf { it.isNotEmpty() }?.let { url -> webViewState.url = url }
+                    command.value.takeIf { target -> homeUrl?.let { DashboardOriginPolicy.allows(it, target) } == true }
+                        ?.let { url -> webViewState.navigateTo(url) }
 
                 EngineCommand.Action.BACK -> webViewState.goBack()
                 EngineCommand.Action.FORWARD -> webViewState.goForward()
@@ -375,6 +381,17 @@ internal fun MainContent(
         )
 
         DarkOverlay(isVisible = state.isDarkOverlayVisible)
+
+        if (isTv) {
+            TvPlaylistPresentation(
+                webViewState = webViewState,
+                configuredUrl = state.dashboardUrls?.dashboardUrl.orEmpty(),
+                openTrigger = openDrawerTrigger,
+                interactions = remoteInteractions,
+                occupied = state.isScreensaverVisible || state.isDarkOverlayVisible,
+                onSettings = { onIntent(MainIntent.OnSettingsClickAction) },
+            )
+        }
     }
 }
 

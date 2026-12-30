@@ -91,5 +91,6 @@ public fun MainScreen(viewModel: MainViewModel = koinViewModel()) {
         openDrawerTrigger = openDrawerTrigger,
         engineCommands = engineCommands,
         onUserInteraction = viewModel::onUserInteraction,
+        remoteInteractions = viewModel.remoteInteractions,
     )
 }

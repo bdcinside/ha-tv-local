@@ -8,6 +8,8 @@ import common.core.core.execute.executeResult
 import domain.core.source.model.AutoRebootModel
 import domain.core.source.model.CameraSourceModel
 import domain.core.source.model.DashboardModel
+import domain.core.source.model.DashboardOriginPolicy
+import java.net.URI
 import domain.core.source.model.DockPositionModel
 import domain.core.source.model.InteractionModel
 import domain.core.source.model.MoveDetectorModel
@@ -55,6 +57,9 @@ import domain.usecase.api.source.usecase.streaming.GetStreamingConfigurationUseC
 import domain.usecase.api.source.usecase.streaming.SetStreamingConfigurationUseCase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -382,35 +387,48 @@ public class SettingsViewModel(
         dashboardUrl: String,
         whitelistUrl: String,
         trustAllSsl: Boolean = false
-    ): Job = executeResult(
-        scope = viewModelScope,
-        request = {
-            setDashboardUseCase(DashboardModel(dashboardUrl.trim(), whitelistUrl.trim(), trustAllSsl))
-        },
-        result = {
-            intent {
-                val dashboard = DashboardModel(dashboardUrl.trim(), whitelistUrl.trim(), trustAllSsl)
-                val currentMqtt = state.mqtt ?: MqttModel()
-                val isConfigValid = isMqttConfigurationValid(currentMqtt, dashboard)
-                val validatedMqtt =
-                    if (isConfigValid) currentMqtt else currentMqtt.copy(enabled = false)
+    ): Job = viewModelScope.launch {
+        val candidate = dashboardUrl.trim()
+        val path = runCatching { URI(candidate).rawPath }.getOrNull()
+        val secureUrl = if (path.isNullOrEmpty() || path == "/") {
+            withContext(Dispatchers.IO) { DashboardOriginPolicy.resolveServer(candidate) }
+        } else {
+            candidate.takeIf { DashboardOriginPolicy.origin(it) != null }
+        }
+        if (secureUrl == null) {
+            intent { postSideEffect(SettingsSideEffect.ShowError("Lokalen Home Assistant Server und gültigen Port eingeben.")) }
+            return@launch
+        }
+        executeResult(
+            scope = viewModelScope,
+            request = {
+                setDashboardUseCase(DashboardModel(secureUrl, "", false))
+            },
+            result = {
+                intent {
+                    val dashboard = DashboardModel(secureUrl, "", false)
+                    val currentMqtt = state.mqtt ?: MqttModel()
+                    val isConfigValid = isMqttConfigurationValid(currentMqtt, dashboard)
+                    val validatedMqtt =
+                        if (isConfigValid) currentMqtt else currentMqtt.copy(enabled = false)
 
-                reduce { state.copy(dashboardUrls = dashboard, mqtt = validatedMqtt) }
+                    reduce { state.copy(dashboardUrls = dashboard, mqtt = validatedMqtt) }
 
-                if (validatedMqtt != currentMqtt) {
-                    mqttJob?.cancel()
-                    mqttJob =
-                        executeResult(
-                            scope = viewModelScope,
-                            request = { setMqttConfigurationUseCase(validatedMqtt) },
-                            result = { /* Persistence success */ },
-                            errorBlock = { handleError(it) },
-                        )
+                    if (validatedMqtt != currentMqtt) {
+                        mqttJob?.cancel()
+                        mqttJob =
+                            executeResult(
+                                scope = viewModelScope,
+                                request = { setMqttConfigurationUseCase(validatedMqtt) },
+                                result = { /* Persistence success */ },
+                                errorBlock = { handleError(it) },
+                            )
+                    }
                 }
-            }
-        },
-        errorBlock = { handleError(it) },
-    )
+            },
+            errorBlock = { handleError(it) },
+        )
+    }
 
     /**
      * Updates and persists the motion detector configuration.

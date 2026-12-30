@@ -10,6 +10,9 @@ import domain.usecase.api.source.usecase.configuration.GetDashboardUseCase
 import domain.usecase.api.source.usecase.configuration.SetDashboardUseCase
 import domain.usecase.api.source.usecase.configuration.SetOnboardingStatusUseCase
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.android.annotation.KoinViewModel
 import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
@@ -52,12 +55,13 @@ public class OnboardingViewModel(
         postSideEffect(OnboardingSideEffect.GoToMainEffect)
     }
 
-    public fun onFinish(dashboardUrl: String): Job {
-        val url = dashboardUrl.trim()
-        if (DashboardOriginPolicy.origin(url) == null) {
-            return intent { postSideEffect(OnboardingSideEffect.ShowError(R.string.error_local_dashboard_url)) }
+    public fun onFinish(dashboardUrl: String): Job = viewModelScope.launch {
+        val url = withContext(Dispatchers.IO) { DashboardOriginPolicy.resolveServer(dashboardUrl.trim()) }
+        if (url == null) {
+            intent { postSideEffect(OnboardingSideEffect.ShowError(R.string.error_local_dashboard_url)) }
+            return@launch
         }
-        return executeResult(
+        executeResult(
             scope = viewModelScope,
             request = {
                 setDashboardUseCase(DashboardModel(url, ""))

@@ -89,6 +89,15 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                             this@apply.evaluateJavascript(script, null)
                         }
 
+                        override fun evaluateJsResult(script: String, onResult: (String?) -> Unit) {
+                            val current = this@apply.url
+                            if (current == null || !DashboardOriginPolicy.allows(state.url, current)) {
+                                onResult(null)
+                            } else {
+                                this@apply.evaluateJavascript(script) { result -> onResult(result) }
+                            }
+                        }
+
                         override fun clearCache() {
                             // `true` also drops the on-disk cache, not just the in-memory one.
                             // Note this clears caches only — cookies and local storage survive, so
@@ -297,6 +306,13 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                             return true
                         }
 
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            if (url != null && DashboardOriginPolicy.allows(state.url, url)) {
+                                state.currentUrl = url
+                            }
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             state.isLoading = false
                             state.canGoBack = view?.canGoBack() ?: false
@@ -470,6 +486,7 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                     cookieManager.setAcceptCookie(true)
                     cookieManager.setAcceptThirdPartyCookies(this, false)
 
+                    tag = state.url to state.navigationRevision
                     if (DashboardOriginPolicy.origin(state.url) != null) loadUrl(state.url)
                 }
             },
@@ -480,13 +497,15 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                 webView.destroy()
             },
             update = { view ->
-                if (DashboardOriginPolicy.origin(state.url) == null) {
-                    if (view.url != "about:blank") {
+                val requested = state.url to state.navigationRevision
+                if (view.tag != requested) {
+                    view.tag = requested
+                    if (DashboardOriginPolicy.origin(state.url) == null) {
                         view.stopLoading()
                         view.loadUrl("about:blank")
+                    } else {
+                        view.loadUrl(state.url)
                     }
-                } else if (view.url != state.url) {
-                    view.loadUrl(state.url)
                 }
                 // Give the WebView D-pad focus on TV once it is attached so remote
                 // navigation lands in the HA dashboard rather than nowhere.

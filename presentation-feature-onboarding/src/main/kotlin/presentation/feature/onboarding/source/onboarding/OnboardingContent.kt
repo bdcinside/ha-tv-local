@@ -8,6 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import java.net.URI
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.rememberPagerState
@@ -99,17 +103,23 @@ internal fun OnboardingContent(
         }
     }
 
-    // Logic extraction
-    val urlRegex = remember { Regex("^https?://.+") }
-    var dashboardUrl by remember { mutableStateOf("http://") }
+    var serverHost by remember { mutableStateOf("") }
+    var serverPort by remember { mutableStateOf("8123") }
+    var useHttps by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.dashboardUrls) {
         state.dashboardUrls?.let {
-            dashboardUrl = it.dashboardUrl
+            val uri = runCatching { URI(it.dashboardUrl) }.getOrNull()
+            if (uri != null && uri.host != null) {
+                serverHost = uri.host
+                useHttps = uri.scheme == "https"
+                serverPort = (if (uri.port > 0) uri.port else if (useHttps) 443 else 80).toString()
+            }
         }
     }
 
-    val isUrlsValid = DashboardOriginPolicy.origin(dashboardUrl.trim()) != null
+    val candidate = DashboardOriginPolicy.serverCandidate(serverHost, serverPort, useHttps)
+    val isUrlsValid = candidate != null
 
     val onboardingPages =
         listOf(
@@ -142,9 +152,12 @@ internal fun OnboardingContent(
                 isNextEnabled = { isUrlsValid },
             ) {
                 UrlConfigurationFields(
-                    dashboardUrl = dashboardUrl,
-                    urlRegex = urlRegex,
-                    onDashboardChange = { dashboardUrl = it },
+                    serverHost = serverHost,
+                    serverPort = serverPort,
+                    useHttps = useHttps,
+                    onHostChange = { serverHost = it },
+                    onPortChange = { serverPort = it },
+                    onHttpsChange = { useHttps = it },
                     enabled = pagerState.currentPage == 1,
                 )
             },
@@ -199,11 +212,7 @@ internal fun OnboardingContent(
 
                         when (action) {
                             WizardPagerAction.OnFinishClick -> {
-                                onIntent(
-                                    OnboardingIntent.OnFinishIntent(
-                                        dashboardUrl.trim(),
-                                    ),
-                                )
+                                candidate?.let { onIntent(OnboardingIntent.OnFinishIntent(it)) }
                             }
 
                             WizardPagerAction.OnNextClick,
@@ -221,9 +230,12 @@ internal fun OnboardingContent(
 
 @Composable
 private fun UrlConfigurationFields(
-    dashboardUrl: String,
-    urlRegex: Regex,
-    onDashboardChange: (String) -> Unit,
+    serverHost: String,
+    serverPort: String,
+    useHttps: Boolean,
+    onHostChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+    onHttpsChange: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
     Column(
@@ -231,21 +243,41 @@ private fun UrlConfigurationFields(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Theme.spacing.sizeL, Alignment.CenterVertically),
     ) {
-        TextInputListItem(
-            modifier = Modifier.fillMaxWidth(),
-            initialText = dashboardUrl,
-            onTextChanged = onDashboardChange,
-            placeholder = stringResource(R.string.url_configuration_dashboard_url_placeholder),
-            icon = IcWeb24,
-            iconBackgroundColor = Theme.color.brand,
-            iconForegroundColor = Theme.color.inkMain,
-            validationRegex = urlRegex,
-            enabled = enabled,
-            keyboardOptions = KeyboardOptions(
-                imeAction = ImeAction.Done,
-                keyboardType = KeyboardType.Uri,
-                autoCorrect = false,
-            ),
-        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Theme.spacing.sizeL)) {
+            Column(Modifier.weight(3f)) {
+                Text("IP-Adresse / lokaler Hostname")
+                TextInputListItem(
+                    modifier = Modifier.fillMaxWidth(),
+                    initialText = serverHost,
+                    onTextChanged = onHostChange,
+                    placeholder = "192.168.1.10 / homeassistant.local",
+                    icon = IcWeb24,
+                    iconBackgroundColor = Theme.color.brand,
+                    iconForegroundColor = Theme.color.inkMain,
+                    validationRegex = Regex("[a-zA-Z0-9.-]+"),
+                    enabled = enabled,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = KeyboardType.Uri, autoCorrect = false),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Port")
+                TextInputListItem(
+                    modifier = Modifier.fillMaxWidth(),
+                    initialText = serverPort,
+                    onTextChanged = onPortChange,
+                    placeholder = "Port (8123)",
+                    icon = IcWeb24,
+                    iconBackgroundColor = Theme.color.brand,
+                    iconForegroundColor = Theme.color.inkMain,
+                    validationRegex = Regex("[0-9]{1,5}"),
+                    enabled = enabled,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = KeyboardType.Number, autoCorrect = false),
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = useHttps, onCheckedChange = onHttpsChange, enabled = enabled)
+            Text("HTTPS (gültiges Zertifikat)")
+        }
     }
 }

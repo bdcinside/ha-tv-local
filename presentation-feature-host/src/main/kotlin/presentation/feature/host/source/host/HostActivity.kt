@@ -129,6 +129,13 @@ public class HostActivity : AppCompatActivity() {
 
         if (!appConfig.isTv) return super.dispatchKeyEvent(event)
 
+        // Dedicated remote menu key when delivered by Android. BACK on the dashboard
+        // and the original D-pad sequence are alternatives for remotes without MENU.
+        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (isFreshPress) remoteCommandBus.emitOpenDrawer()
+            return true
+        }
+
         if (isFreshPress && advanceUnlockSequence(event.keyCode, event.eventTime)) {
             remoteCommandBus.emitOpenDrawer()
             unlockProgress = 0

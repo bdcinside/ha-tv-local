@@ -83,6 +83,8 @@ public class MainViewModel(
     private val dashboardConnectionMonitor: DashboardConnectionMonitor,
 ) : ContainerHost<MainState, MainSideEffect>,
     ViewModel() {
+    internal val remoteInteractions get() = remoteCommandBus.interaction
+
     public override val container: Container<MainState, MainSideEffect> =
         container(MainState())
 

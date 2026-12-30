@@ -26,6 +26,14 @@ public class KioskEngineState(
     /** The current URL to load in the engine. */
     public var url: String by mutableStateOf(initialUrl)
 
+    /** Distinguish an explicit navigation from a redirect or SPA history change. */
+    internal var navigationRevision: Int by mutableStateOf(0)
+
+    public fun navigateTo(target: String) {
+        url = target
+        navigationRevision++
+    }
+
     /** The list of domains that are allowed to be navigated to. */
     public var whitelist: List<String> by mutableStateOf(initialWhitelist)
 
@@ -133,6 +141,12 @@ public class KioskEngineState(
         engine?.evaluateJs(script)
     }
 
+    /** Read a result from a trusted same-origin page; no JavaScript bridge or token access. */
+    internal fun evaluateJsResult(script: String, onResult: (String?) -> Unit) {
+        val active = engine
+        if (active == null) onResult(null) else active.evaluateJsResult(script, onResult)
+    }
+
     /** Navigate backward in history. */
     public fun goBack() {
         engine?.goBack()
@@ -158,6 +172,8 @@ internal interface EngineHandle {
 
     /** Runs [script] in the loaded page; a no-op on engines without an evaluation entry point. */
     fun evaluateJs(script: String)
+
+    fun evaluateJsResult(script: String, onResult: (String?) -> Unit) { onResult(null) }
 
     /** Suspends page execution, including timers and network retries. */
     fun pause()
