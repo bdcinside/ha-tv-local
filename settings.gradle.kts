@@ -1,68 +1,9 @@
 pluginManagement {
-    repositories {
-        google {
-            content {
-                includeGroupByRegex("com\\.android.*")
-                includeGroupByRegex("com\\.google.*")
-                includeGroupByRegex("androidx.*")
-            }
-        }
-        mavenCentral()
-        gradlePluginPortal()
-    }
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories {
-        google()
-        mavenCentral()
-        // JitPack hosts the AndroidUSBCamera (libausbc) UVC fallback used by the
-        // tv form-factor for USB webcams that don't surface via Camera2.
-        maven("https://jitpack.io")
-    }
-
+    repositories { google(); mavenCentral() }
 }
-
-enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
-
 rootProject.name = "ha-tv-local"
-
-includeBuild("build-logic")
-
-include(":common-core")
-include(":common-core-analytics-api")
-include(":common-core-analytics-impl")
-include(":common-core-analytics-provider-console")
-
-include(":data-core")
-include(":data-database-api")
-include(":data-database-impl")
-include(":data-mqtt-api")
-include(":data-mqtt-impl")
-include(":data-platform-api")
-include(":data-platform-impl")
-include(":data-preferences-api")
-include(":data-preferences-impl")
-include(":data-runtime-api")
-include(":data-runtime-impl")
-include(":data-repository-impl")
-
-include(":domain-core")
-include(":domain-repository-api")
-include(":domain-usecase-api")
-include(":domain-usecase-impl")
-
-include(":presentation-core-application")
-include(":presentation-core-localisation")
-include(":presentation-core-navigation-api")
-include(":presentation-core-navigation-impl")
-include(":presentation-core-platform")
-include(":presentation-core-styling")
-include(":presentation-core-ui")
-
-include(":presentation-feature-main")
-include(":presentation-feature-onboarding")
-include(":presentation-feature-settings")
-include(":presentation-feature-about")
-include(":presentation-feature-application")
-include(":presentation-feature-host")
+include(":app")

@@ -1,188 +1,25 @@
-![img_logo_big_filled.png](docs%2Fimg%2Fimg_logo_big_filled.png)
+# HA TV Local
 
-# Kite
+A deliberately small TV-only Home Assistant dashboard viewer for Android TV (tested target: Shield, Android 11).
+Version 0.3.0 replaces the legacy multi-module kiosk with a single native Java application and the system WebView. There are no additional runtime dependencies, telemetrics, cameras, audio recording, MQTT, boot receivers, overlays, device admin, alarms or foreground services. No Internet account is required by this application.
 
-<p align="center">
-  <a href="https://t.me/kite_aos"><img src="https://img.shields.io/badge/Telegram-kite__aos-26A5E4?logo=telegram&logoColor=white" alt="Telegram"/></a>
-  <a href="https://github.com/andrew-malitchuk/kite-aos/releases/latest"><img src="https://img.shields.io/github/v/release/andrew-malitchuk/kite-aos" alt="Latest Release"/></a>
-  <a href="https://github.com/andrew-malitchuk/kite-aos/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License"/></a>
-</p>
+## Workflow
+1. Enter a LAN IP address or local hostname, port (8123 default) and optional trusted HTTPS. DNS names are resolved once to a private IPv4. HA's original login page handles authentication.
+2. After login, choose whether to enable the optional Android system screensaver provider.
+3. In the native settings panel choose/order dashboards, toggle rotation and set 10/15/30/60/120/300 seconds. Select **Abspielen**; **Anzeigen** starts a specific page. BACK or MENU from ordinary playback returns to settings. Same-document navigation uses HA's location-changed event with a checked fallback. Refresh only on explicit request or router failure. **Nur Dashboard** locally hides both bars, including the reserved top padding.
+4. The single playlist and interval apply to manual playback and the optional DreamService. From **System auswählen**, select HA TV Local as the system screensaver and set the system idle timeout. Android decides the actual idle trigger and exits the screensaver on input. A system dream does not open settings on every key press. It only displays selected accessible dashboards, not a login prompt; reconnect/authorization failure exits after a timeout.
+5. The Windy toggle is on by default because the owner requested it. It allows HTTPS Windy embedded frame URLs and GET/HEAD resources on windy.com and its subdomains, not arbitrary outbound destinations or external top-level navigation. Internet/firewall access for those hosts is still required; test the actual provider network traffic. It does not expose a credential bridge, read tokens, enable third-party cookies, or weaken TLS. Disable the option and refresh for strict LAN-only intended behavior.
 
-## Overview
+## Security scope
+The intended runtime permission is INTERNET only. BIND_DREAM_SERVICE is a **service protection** declared for the Android system to bind, not a requested runtime permission. The origin and resource policy does not provide a complete network firewall: WebView redirects, WebSockets, service workers and provider/system networking require packet-capture and egress-firewall verification. Windy necessarily sees its request IP and map parameters, and normal browser referrer behavior may disclose the local page origin. No HA password or access token is read by this app. HTTP exposes credentials/tokens to LAN interception; use trusted HTTPS where possible. Certificate errors are not bypassed. Safe Browsing is disabled where supported, as in the prior fork, to avoid provider lookups; this also reduces phishing protection. No file/content access, popup windows, third-party cookies, geolocation, camera/microphone or native JS bridge.
 
-**Kite AOS** is a modern, open-source Android kiosk application designed to transform tablets into
-dedicated smart home dashboards. While optimized for Home Assistant, it is
-designed for any use case requiring a persistent, locked-down web-view interface (e.g., industrial
-panels,
-information kiosks, or dedicated web-resource controllers).
+## Build and installation
+Only the workflow **HA TV Local - manual test APK** on `development` can start a build, manually. The APK contains no native libraries and remains compatible with 32-bit ARM if Android's system WebView supports the device. CI verifies the requested permissions, components, absence of native libraries and zero runtime dependencies. The source checks include the existing exact HA navigation tests and a private-origin/Windy URL allowlist test. Real Android compilation, Shield focus, system settings integration, Windy loading and network traffic must be tested with the first approved build.
 
-Originally developed to solve my personal smart home setup needs, the platform is highly modular.
-I'm always open to discussions and feature requests to expand its capabilities. Feel free to open an
-issue!
+The debug application ID remains `de.bdcinside.hatvlocal.debug`. The app uses a fresh preferences file, and only attempts playlist migration from the earlier app after server entry if an update with the same signing key retains that data. You may need to enter the server/setup again. WebView uses the same default app-private profile; no transfer is possible after an uninstall.
 
-[Telegram channel](https://t.me/kite_aos).
+### Optional permanent APK signing
+The previous GitHub-hosted CI generated an ephemeral debug signing certificate. To avoid future uninstall/reinstall, create a private keystore locally, retain an offline backup, and add GitHub repository Actions secrets `HA_TV_KEYSTORE_BASE64`, `HA_TV_KEYSTORE_PASSWORD`, `HA_TV_KEY_ALIAS`, `HA_TV_KEY_PASSWORD`. Never commit the keystore or share passwords in chat. The workflow uses the key only to sign the debug APK; if no secret is set it warns and uses a normal ephemeral debug signature. A first installation with a new key requires a one-time uninstall of the old mismatched APK.
 
-<p align="center">
-  <img src="docs/img/img_demo_0.png" alt="Onboarding" width="24%"/>
-  <img src="docs/img/img_demo_1.png" alt="Dashboard" width="24%"/>
-  <img src="docs/img/img_demo_2.jpg" alt="Settings — Motion &amp; Camera" width="24%"/>
-  <img src="docs/img/img_demo_3.jpg" alt="Settings — MQTT &amp; Web Kiosk" width="24%"/>
-</p>
-<p align="center">
-  <img src="docs/img/img_demo_4.jpg" alt="Settings — WebView &amp; UI" width="24%"/>
-  <img src="docs/img/img_demo_5.jpg" alt="Settings — System &amp; Advanced" width="24%"/>
-</p>
-
-## Demo
-
-<video src="docs/video/kite-aos-demo.mp4" controls width="100%"></video>
-
-## Core Features
-
-* **Versatile Web Kiosk:** Display any web-based interface in a full-screen, locked-down
-  environment. Choose between Android WebView and GeckoView (Firefox) engines.
-* **Motion-Aware Intelligence:** Automatic display wake-up via CameraX (Luma analysis), eliminating
-  external hardware requirements.
-* **MQTT & HA Discovery:** Seamless integration with Home Assistant. Device state, battery, and
-  motion data are exposed automatically.
-* **Clean Architecture:** A modular system comprising 40+ independent modules for maximum
-  scalability.
-* **Kiosk Lockdown:** Full restriction of navigation gestures, status bars, and system
-  notifications.
-* **Android TV:** Runs on Android TV boxes as a 10-foot, D-pad-driven dashboard from the same
-  codebase (dedicated `tv` build flavor). Full parity with the tablet build, including USB-webcam
-  motion detection. See the [Android TV guide](docs/android-tv.md).
-
-## Functional Capabilities
-
-| Feature                    | Description                                                                                           |
-|:---------------------------|:------------------------------------------------------------------------------------------------------|
-| **Browser Engine**         | Switchable engine: Android WebView (default) or GeckoView (Firefox) for better WebRTC/camera support. |
-| **Control Drawer**         | Side panel (Haze blur) for WebView navigation control and a launcher for whitelisted apps.            |
-| **Hardware Management**    | Automated screen dimming and forced locking after periods of inactivity.                              |
-| **Onboarding Wizard**      | Step-by-step configuration for system permissions and MQTT connectivity.                              |
-| **Custom Launcher**        | Set Kite as the default Android launcher to prevent users from leaving the kiosk.                     |
-| **Auto-Return to Kiosk**   | Automatically returns to the dashboard 30 s after leaving to an external app.                         |
-| **Network Recovery**       | Detects connectivity loss and automatically reloads the dashboard on restoration.                     |
-| **Unattended Survivability** | Auto-relaunches after a crash, pauses the dashboard during a Home Assistant outage instead of hammering it with reconnects, periodically recovers WebView memory, and keeps the WiFi radio awake through screen-off — all individually toggleable in Settings → Resilience. |
-| **Config Import / Export** | Back up and restore all settings as a JSON file via the system file picker.                           |
-| **HA Auto-Discovery**      | Scans the local network for Home Assistant instances and populates the dashboard URL automatically.    |
-| **Screensaver**            | Image slideshow overlay with optional clock display; configurable activation delay and slide interval; dismisses automatically when motion is detected. |
-| **MJPEG Streaming**        | Streams the front camera as MJPEG over HTTP (`/stream.mjpg`, `/snapshot.jpg`). The stream URL is auto-published to Home Assistant via MQTT Discovery — no credentials or manual YAML required. |
-| **Auto-Reboot**            | Scheduled device reboots on a daily, weekly, bi-weekly, or monthly interval at a configured time; keeps long-running kiosk deployments healthy. |
-| **Periodic WebView Refresh** | Automatically reloads the dashboard at a configurable interval.                                    |
-| **Reduce Motion**          | Disables Android animations globally for smoother performance on low-end hardware.                   |
-| **MQTT Remote Control**    | Bidirectional MQTT: control brightness, volume, FAB visibility, and receive device telemetry.        |
-| **Analytics**              | Pluggable analytics provider (console logging; Firebase Crashlytics in GMS flavor).                  |
-| **Android TV**             | 10-foot leanback dashboard on the `tv` flavor: D-pad navigation, adaptive `WindowSizeClass` layouts, USB-webcam motion (Camera2 → UVC fallback) or MQTT presence, hidden D-pad combo for the control drawer. |
-
-## Technical Specifications
-
-* **Framework:** Jetpack Compose for the native UI layer.
-* **State Management:** Orbit MVI.
-* **Persistence:** Proto DataStore for atomic, thread-safe configuration.
-* **Dependency Injection:** Koin.
-* **Camera:** CameraX — Luma analysis for motion detection; MJPEG streaming server at 640×480.
-* **MQTT:** kmqtt-client-jvm with bidirectional telemetry and Home Assistant Discovery.
-* **Analytics:** Pluggable provider pattern — console in FOSS, Firebase Crashlytics in GMS.
-* **Build System:** Gradle Convention Plugins for centralized build logic.
-* **Build Flavors:** Two dimensions — `distribution` (`foss` = no GMS/Firebase; `gms` = full Firebase suite) × `formfactor` (`mobile` = phone/tablet; `tv` = Android TV) → `gmsMobile`, `fossMobile`, `gmsTv`, `fossTv`.
-
-## Installation & Deployment
-
-### Quick Install
-
-Download the latest APK directly from [GitHub Releases](https://github.com/andrew-malitchuk/kite-aos/releases/latest) — no build step required.
-
-1. Download `kite-*.apk` from the latest release.
-2. Enable "Install from unknown sources" on your device.
-3. Install the APK and follow the onboarding wizard.
-
-### Build from Source
-
-#### Prerequisites
-
-* Android Studio Ladybug or newer
-* JDK 21
-* Android Device (API level 26+)
-
-#### Build Instructions
-
-```bash
-# Clone the repository
-git clone https://github.com/andrew-malitchuk/kite-aos.git
-
-# Generate debug APK (all flavors)
-./gradlew assembleDebug
-
-# Build/install a specific flavor (distribution × formfactor)
-./gradlew :presentation-core-application:installFossMobileDebug   # phone/tablet
-./gradlew :presentation-core-application:installFossTvDebug       # Android TV box
-```
-
-> **Android TV:** sideload the `tv` APK (`adb install`); the app appears on the TV home-screen
-> launcher row (leanback launcher + banner). Target hardware: Android TV boxes with a USB-A host
-> port (NVIDIA Shield TV Pro, Xiaomi Mi Box S, ONN 4K Pro). See the [Android TV guide](docs/android-tv.md).
-
-#### Setup
-
-1. Deploy the APK to the target device.
-2. Complete the initial configuration wizard to grant system-level permissions.
-3. Configure the dashboard URL and MQTT broker credentials.
-
-## Roadmap
-
-The full roadmap is tracked in [ROADMAP.md](ROADMAP.md). Highlights currently in progress:
-
-* **Time-Based Sleep / Wake Scheduler** — define daily on/off rules without requiring Home Assistant automations.
-
-Community-sourced items and votes live in [GitHub Issues](https://github.com/andrew-malitchuk/kite-aos/issues).
-
-## Community
-
-Join the [Telegram channel **@kite_aos**](https://t.me/kite_aos) for:
-
-* **Feature discussions** — suggest and vote on new capabilities
-* **Troubleshooting** — get help from the community and maintainer
-* **Tips & tricks** — share setups, automations, and HA integrations
-* **Release announcements** — be the first to know about updates
-
-## Feedback & Feature Requests
-
-For bug reports and tracked feature requests, open an issue on GitHub.
-For open-ended discussions and quick questions, use the [Telegram channel](https://t.me/kite_aos).
-
-## Troubleshooting
-
-Check out the troubleshooting section for common problems and solutions.
-For community support, join the [Telegram channel @kite_aos](https://t.me/kite_aos) — someone has likely seen your issue before.
-
-## Contributing
-
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide covering branch naming, code style, module structure, and the PR process.
-
-This project started as a personal tool to cover my specific use cases. If you need functionality that isn't currently supported, open an issue first so we can align on scope before you invest time in a PR.
-
----
-
-Built with Jetpack Compose, Koin, and Orbit MVI.
-
-## License
-
-Apache 2.0 License
-
-```
-Copyright (c) [2026] [Andrew Malitchuk]
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
+## History and attribution
+This project originated as a privacy-oriented modification of [Kite AOS](https://github.com/andrew-malitchuk/kite-aos), Apache License 2.0, original upstream baseline 998b43ecadd88b1163237058ebb89c851b0f31d7. The existing Apache 2.0 license is retained. The previous working fork is preserved in Git history and in the legacy backup branch; it is no longer built or included in this source tree.

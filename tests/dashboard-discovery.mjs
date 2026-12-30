@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-const source = fs.readFileSync(new URL("../presentation-feature-main/src/main/kotlin/presentation/feature/main/source/playlist/TvPlaylistPresentation.kt", import.meta.url), "utf8");
-const script = source.match(/DISCOVER_DASHBOARDS = """([\s\S]*?)"""/)[1];
+const getAsset = (name) => fs.readFileSync(new URL("../app/src/main/assets/" + name, import.meta.url), "utf8");
+const script = getAsset("discover.js");
 const run = (hass) => JSON.parse(JSON.stringify(vm.runInNewContext(script, {
   document: { querySelector: () => hass ? { hass } : null },
 })));
@@ -32,10 +32,9 @@ console.log("PASS: login state, Lovelace panel selection, administrator filterin
 
 // Validate the exact navigation and display snippets, including authorization,
 // idempotence, route acknowledgement and reversibility.
-const getScript = (name) => source.match(new RegExp(name + ' = """([\\s\\S]*?)"""'))[1];
-const navigate = getScript("NAVIGATE_DASHBOARD");
-const checkRoute = getScript("CHECK_DASHBOARD_ROUTE");
-const sidebar = getScript("SET_DASHBOARD_CHROME");
+const navigate = getAsset("navigate.js");
+const checkRoute = getAsset("check.js");
+const sidebar = getAsset("layout.js");
 const hass = { user: { is_admin: false }, connected: true, panels, panelUrl: "lovelace" };
 const location = { pathname: "/lovelace/0" };
 const changes = [];

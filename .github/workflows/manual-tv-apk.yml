@@ -1,6 +1,5 @@
 name: HA TV Local - manual test APK
-
-# Deliberately no push, pull_request, release, or scheduled trigger.
+# Explicit manual build only. A source change must never trigger an APK build.
 on:
   workflow_dispatch:
 
@@ -14,7 +13,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -27,102 +26,93 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Check renderer scripts and URL policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tests/dashboard-discovery.mjs
+          mkdir -p "$RUNNER_TEMP/policy"
+          javac --release 17 -d "$RUNNER_TEMP/policy" app/src/main/java/de/bdcinside/hatvlocal/OriginPolicy.java tests/PolicyTest.java
+          java -cp "$RUNNER_TEMP/policy" de.bdcinside.hatvlocal.PolicyTest
+          java tests/ParseJava.java
+
       - name: Locate and verify Android SDK 36
         shell: bash
         run: |
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "Android SDK root: $sdk_root"
-          if [[ ! -d "$sdk_root" ]]; then
-            echo "::error::Android SDK not found at $sdk_root"
-            exit 1
-          fi
+          test -d "$sdk_root"
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
-          # The pinned GitHub-hosted Ubuntu image already contains Android SDK 36.
-          # Only use sdkmanager if the required platform or build tools are missing.
           if [[ ! -f "$sdk_root/platforms/android-36/android.jar" || ! -d "$sdk_root/build-tools/36.0.0" ]]; then
             sdkmanager_bin="$(command -v sdkmanager || true)"
             if [[ -z "$sdkmanager_bin" && -d "$sdk_root/cmdline-tools" ]]; then
               sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
             fi
-            if [[ -z "$sdkmanager_bin" || ! -x "$sdkmanager_bin" ]]; then
-              echo "::error::Required Android SDK packages missing and sdkmanager not available"
-              exit 1
-            fi
+            test -n "$sdkmanager_bin" && test -x "$sdkmanager_bin"
             "$sdkmanager_bin" --sdk_root="$sdk_root" "platforms;android-36" "build-tools;36.0.0"
           fi
           test -f "$sdk_root/platforms/android-36/android.jar"
           test -d "$sdk_root/build-tools/36.0.0"
-          echo "Android API 36 and build-tools 36.0.0 verified"
 
-      - name: Inspect runtime dependencies and build TV debug APK
+      - name: Build standalone APK (optional permanent signing key)
+        shell: bash
+        env:
+          HA_TV_KEYSTORE_BASE64: ${{ secrets.HA_TV_KEYSTORE_BASE64 }}
+          HA_TV_KEYSTORE_PASSWORD: ${{ secrets.HA_TV_KEYSTORE_PASSWORD }}
+          HA_TV_KEY_ALIAS: ${{ secrets.HA_TV_KEY_ALIAS }}
+          HA_TV_KEY_PASSWORD: ${{ secrets.HA_TV_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon :presentation-core-application:dependencies --configuration fossTvDebugRuntimeClasspath > runtime-dependencies.txt
-          if grep -Ei 'com\.google\.(firebase|android\.gms)|org\.mozilla\.geckoview|io\.github\.davidepianca98:kmqtt' runtime-dependencies.txt; then
-            echo "Unexpected dependency from disabled modules"
-            exit 1
+          if [[ -n "$HA_TV_KEYSTORE_BASE64" ]]; then
+            umask 077
+            export HA_TV_KEYSTORE_PATH="$RUNNER_TEMP/ha-tv-signing.jks"
+            printf '%s' "$HA_TV_KEYSTORE_BASE64" | base64 --decode > "$HA_TV_KEYSTORE_PATH"
+            test -s "$HA_TV_KEYSTORE_PATH"
+            test -n "$HA_TV_KEYSTORE_PASSWORD" && test -n "$HA_TV_KEY_ALIAS" && test -n "$HA_TV_KEY_PASSWORD"
+            trap 'rm -f "$HA_TV_KEYSTORE_PATH"' EXIT
+            echo "Using configured permanent signing key."
+          else
+            echo "::warning::No persistent signing key configured. This debug APK may require uninstalling the previous build."
           fi
-          ./gradlew --no-daemon :presentation-core-application:assembleFossTvDebug
+          unset HA_TV_KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath > runtime-dependencies.txt
+          grep -q 'No dependencies' runtime-dependencies.txt
+          ./gradlew --no-daemon :app:assembleDebug
 
-      - name: Inspect APK permissions and ABI and prepare test artifact
+      - name: Verify APK manifest, runtime dependencies and architecture
+        shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import shutil
-          import zipfile
-          import hashlib
-          import os
-          import re
-          import subprocess
-          apks = list(Path("presentation-core-application/build/outputs/apk/foss/tv/debug").rglob("*.apk"))
-          if not apks:
-              # AGP can combine flavor dimensions into a single output directory.
-              apks = list(Path("presentation-core-application/build/outputs/apk").rglob("*debug*.apk"))
-          if len(apks) != 1:
-              raise SystemExit(f"Expected one TV debug APK, got {apks}")
-          apk = apks[0]
-          aapt = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0/aapt"
-          permissions = subprocess.check_output([str(aapt), "dump", "permissions", str(apk)], text=True)
+          import os, subprocess, zipfile, re, hashlib, shutil
+          apk=Path("app/build/outputs/apk/debug/app-debug.apk")
+          assert apk.is_file(), f"APK missing: {apk}"
+          aapt=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0/aapt"
+          permissions=subprocess.check_output([str(aapt),"dump","permissions",str(apk)],text=True)
           print(permissions)
-          requested = set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'", permissions))
-          denied = {
-              "android.permission.CAMERA",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.MODIFY_AUDIO_SETTINGS",
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.SYSTEM_ALERT_WINDOW",
-              "android.permission.WRITE_SETTINGS",
-          }
-          forbidden = requested.intersection(denied) | {p for p in requested if p.startswith("android.permission.FOREGROUND_SERVICE")}
-          if forbidden:
-              raise SystemExit(f"APK requests forbidden permissions: {sorted(forbidden)}")
-          if "android.permission.INTERNET" not in requested:
-              raise SystemExit("Unable to confirm dashboard INTERNET permission")
-          manifest = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True)
-          for component in ("presentation.core.platform.source.service.MotionService",
-                            "presentation.core.platform.source.service.MqttService",
-                            "presentation.core.platform.source.receiver.ApplicationDeviceAdminReceiver"):
-              if component in manifest:
-                  raise SystemExit(f"Disabled component present in final APK: {component}")
+          requested=set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'",permissions))
+          if requested!={"android.permission.INTERNET"}:
+              raise SystemExit(f"Unexpected requested permissions: {requested}")
+          manifest=subprocess.check_output([str(aapt),"dump","xmltree",str(apk),"AndroidManifest.xml"],text=True)
+          for item in ["de.bdcinside.hatvlocal.debug","de.bdcinside.hatvlocal.MainActivity",
+                       "de.bdcinside.hatvlocal.DashboardDream","android.permission.BIND_DREAM_SERVICE",
+                       "android.service.dreams.DreamService"]:
+              if item not in manifest:
+                  raise SystemExit(f"Missing expected manifest item {item}")
           with zipfile.ZipFile(apk) as z:
-              abis = sorted({n.split("/")[1] for n in z.namelist()
-                             if n.startswith("lib/") and n.endswith(".so")})
-          print("Native ABIs:", abis or ["none (architecture-independent)"])
-          if abis and "armeabi-v7a" not in abis:
-              raise SystemExit("APK does not contain 32-bit ARM native libraries")
-          out = Path("test-artifact")
-          out.mkdir()
-          target = out / "HA-TV-Local-debug.apk"
-          shutil.copyfile(apk, target)
-          shutil.copyfile("runtime-dependencies.txt", out / "runtime-dependencies.txt")
-          (out / "manifest-permissions.txt").write_text(permissions)
-          (out / "SHA256SUMS.txt").write_text(hashlib.sha256(target.read_bytes()).hexdigest() + "  " + target.name + "\n")
+              libs=[n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")]
+          if libs: raise SystemExit(f"Unexpected native libraries {libs}")
+          out=Path("test-artifact");out.mkdir()
+          target=out/"HA-TV-Local-debug.apk"
+          shutil.copyfile(apk,target)
+          shutil.copyfile("runtime-dependencies.txt",out/"runtime-dependencies.txt")
+          (out/"manifest-permissions.txt").write_text(permissions)
+          (out/"SHA256SUMS.txt").write_text(hashlib.sha256(target.read_bytes()).hexdigest()+"  "+target.name+"\n")
           PY
 
-      - name: Upload debug APK and dependency report
+      - name: Upload APK and audit files
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ha-tv-local-debug
