@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -27,8 +27,34 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android SDK 36
-        run: sdkmanager "platforms;android-36"
+      - name: Locate and verify Android SDK 36
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK root: $sdk_root"
+          if [[ ! -d "$sdk_root" ]]; then
+            echo "::error::Android SDK not found at $sdk_root"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          # The pinned GitHub-hosted Ubuntu image already contains Android SDK 36.
+          # Only use sdkmanager if the required platform or build tools are missing.
+          if [[ ! -f "$sdk_root/platforms/android-36/android.jar" || ! -d "$sdk_root/build-tools/36.0.0" ]]; then
+            sdkmanager_bin="$(command -v sdkmanager || true)"
+            if [[ -z "$sdkmanager_bin" && -d "$sdk_root/cmdline-tools" ]]; then
+              sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -type f -path '*/bin/sdkmanager' -print -quit)"
+            fi
+            if [[ -z "$sdkmanager_bin" || ! -x "$sdkmanager_bin" ]]; then
+              echo "::error::Required Android SDK packages missing and sdkmanager not available"
+              exit 1
+            fi
+            "$sdkmanager_bin" --sdk_root="$sdk_root" "platforms;android-36" "build-tools;36.0.0"
+          fi
+          test -f "$sdk_root/platforms/android-36/android.jar"
+          test -d "$sdk_root/build-tools/36.0.0"
+          echo "Android API 36 and build-tools 36.0.0 verified"
 
       - name: Inspect runtime dependencies and build TV debug APK
         run: |
