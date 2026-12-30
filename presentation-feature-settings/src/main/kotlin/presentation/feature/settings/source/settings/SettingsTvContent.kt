@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,13 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import domain.core.source.model.DashboardOriginPolicy
-import java.net.URI
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +57,7 @@ import presentation.core.ui.source.kit.atom.icon.IcWebProtected24
 import presentation.core.ui.source.kit.molecule.header.SettingsHeader
 import presentation.core.ui.source.kit.molecule.header.SettingsHeaderAction
 import presentation.core.ui.source.kit.molecule.item.BaseListItem
+import presentation.core.ui.source.kit.organism.server.LocalServerEditor
 
 // Master/detail split for the TV layout: a narrow section list beside a wider detail pane.
 private const val SETTINGS_TV_MASTER_WEIGHT = 0.38f
@@ -332,38 +325,13 @@ private fun SettingsTvContentPreview() {
 }
 
 
-/** Same host/port entry as onboarding, with no manually entered dashboard path. */
+/** Same native keyboard handling as onboarding; no editable pager fields. */
 @Composable
 private fun TvServerSection(state: SettingsState, onIntent: (SettingsIntent) -> Unit) {
-    val existing = remember(state.dashboardUrls?.dashboardUrl) {
-        runCatching { URI(state.dashboardUrls?.dashboardUrl.orEmpty()) }.getOrNull()
-    }
-    var host by remember(existing) { mutableStateOf(existing?.host.orEmpty()) }
-    var https by remember(existing) { mutableStateOf(existing?.scheme == "https") }
-    var port by remember(existing) {
-        mutableStateOf(existing?.takeIf { it.host != null }?.let {
-            (if (it.port > 0) it.port else if (it.scheme == "https") 443 else 80).toString()
-        } ?: "8123")
-    }
-    val candidate = DashboardOriginPolicy.serverCandidate(host, port, https)
-    Column(verticalArrangement = Arrangement.spacedBy(Theme.spacing.sizeM)) {
-        OutlinedTextField(
-            value = host, onValueChange = { host = it }, singleLine = true,
-            label = { Text("IP-Adresse / lokaler Hostname") },
-            modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        OutlinedTextField(
-            value = port, onValueChange = { port = it }, singleLine = true,
-            label = { Text("Port") }, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = https, onCheckedChange = { https = it })
-            Text("HTTPS (gültiges Zertifikat)")
-        }
-        Button(enabled = candidate != null, onClick = {
-            candidate?.let { onIntent(SettingsIntent.OnSetDashboardIntent(it, "", false)) }
-        }) { Text("Server speichern") }
-        Text("Dashboards werden nach der Anmeldung automatisch erkannt.")
-    }
+    LocalServerEditor(
+        savedUrl = state.dashboardUrls?.dashboardUrl,
+        submitLabel = "Server speichern",
+        enabled = !state.isLoading,
+        onSubmit = { onIntent(SettingsIntent.OnSetDashboardIntent(it, "", false)) },
+    )
 }

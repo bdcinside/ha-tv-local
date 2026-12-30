@@ -11,7 +11,7 @@ import domain.usecase.api.source.usecase.configuration.SetDashboardUseCase
 import domain.usecase.api.source.usecase.configuration.SetOnboardingStatusUseCase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.koin.android.annotation.KoinViewModel
 import org.orbitmvi.orbit.Container
@@ -55,25 +55,26 @@ public class OnboardingViewModel(
         postSideEffect(OnboardingSideEffect.GoToMainEffect)
     }
 
-    public fun onFinish(dashboardUrl: String): Job = viewModelScope.launch {
-        val url = withContext(Dispatchers.IO) { DashboardOriginPolicy.resolveServer(dashboardUrl.trim()) }
-        if (url == null) {
-            intent { postSideEffect(OnboardingSideEffect.ShowError(R.string.error_local_dashboard_url)) }
-            return@launch
+    public fun onFinish(dashboardUrl: String): Job = intent {
+        if (state.isConnecting) return@intent
+        reduce { state.copy(isConnecting = true) }
+        try {
+            val url = withContext(Dispatchers.IO) { DashboardOriginPolicy.resolveServer(dashboardUrl.trim()) }
+            if (url == null) {
+                reduce { state.copy(isConnecting = false) }
+                postSideEffect(OnboardingSideEffect.ShowError(R.string.error_local_dashboard_url))
+                return@intent
+            }
+            // Both writes must succeed before the HA login screen opens.
+            setDashboardUseCase(DashboardModel(url, "")).getOrThrow()
+            setOnboardingStatusUseCase(true).getOrThrow()
+            postSideEffect(OnboardingSideEffect.GoToMainEffect)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            reduce { state.copy(isConnecting = false) }
+            postSideEffect(OnboardingSideEffect.ShowError(mapError(failure)))
         }
-        executeResult(
-            scope = viewModelScope,
-            request = {
-                setDashboardUseCase(DashboardModel(url, ""))
-                setOnboardingStatusUseCase(true)
-            },
-            result = {
-                intent { postSideEffect(OnboardingSideEffect.GoToMainEffect) }
-            },
-            errorBlock = { failure ->
-                intent { postSideEffect(OnboardingSideEffect.ShowError(mapError(failure))) }
-            },
-        )
     }
 
     private fun loadDashboardUrls(): Job = executeResult(
