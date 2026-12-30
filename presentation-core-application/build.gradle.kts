@@ -1,20 +1,11 @@
 plugins {
     id("convention.application")
     id("convention.di.android")
-    id("convention.firebase")
 }
 
 android {
     namespace = "presentation.core.application"
 
-    buildTypes {
-        release {
-            configure<com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension> {
-                mappingFileUploadEnabled = true
-                nativeSymbolUploadEnabled = false
-            }
-        }
-    }
 }
 
 configurations.matching { it.name.contains("foss", ignoreCase = true) }.configureEach {
@@ -33,7 +24,6 @@ dependencies {
     implementation(projects.commonCoreAnalyticsApi)
     implementation(projects.commonCoreAnalyticsImpl)
     implementation(projects.commonCoreAnalyticsProviderConsole)
-    "gmsImplementation"(projects.commonCoreAnalyticsProviderFirebase)
     // endregion
 
     // region Data Layer

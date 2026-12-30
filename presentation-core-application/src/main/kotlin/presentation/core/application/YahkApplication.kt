@@ -22,7 +22,6 @@ import presentation.core.platform.source.power.LockManager
 import presentation.core.platform.source.receiver.BatteryReceiver
 import presentation.core.platform.source.scheduler.AutoRebootScheduler
 import presentation.core.platform.source.scheduler.WebViewReloadScheduler
-import presentation.feature.main.source.webview.engine.preWarmGeckoRuntime
 
 /**
  * The main [Application] class for the Yahk project.
@@ -52,22 +51,12 @@ public class YahkApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        // GeckoView spawns child processes that also trigger Application.onCreate().
-        // Skip full initialization in those processes — only the main process needs DI, receivers, and services.
+        // Only initialise services in the main process.
         if (!isMainProcess()) return
 
         // Seed the compile-time form-factor flag before Koin is started so AppConfig
         // can fall back to it when runtime detection (leanback / UI mode) is unavailable.
         AppConfig.buildFlagIsTv = BuildConfig.IS_TV
-
-        // GeckoView 147+ requires API 26 (lutimes syscall); gms builds support API 25 and
-        // use Android WebView instead, so pre-warming GeckoRuntime there causes a fatal
-        // dlopen failure on armeabi-v7a API-25 devices.
-        // NOTE: with the second `formfactor` dimension, BuildConfig.FLAVOR is the combined
-        // name (e.g. "fossMobile"); use the per-dimension field to test distribution alone.
-        if (BuildConfig.FLAVOR_distribution == "foss") {
-            preWarmGeckoRuntime(applicationContext)
-        }
 
         // Initialise the Koin dependency injection container with logging and the Android context.
         startKoin {
@@ -88,10 +77,7 @@ public class YahkApplication : Application() {
         val autoRebootScheduler: AutoRebootScheduler by inject()
         autoRebootScheduler.start()
 
-        CrashlyticsInitializer.init()
-
-        // Install the crash handler *after* Crashlytics, so the previous default handler this
-        // chains to is Crashlytics' own and fatal crashes are still reported upstream.
+        // Local crash recovery only; no external reporting.
         val crashRelaunchHandler: CrashRelaunchHandler by inject()
         crashRelaunchHandler.install()
 

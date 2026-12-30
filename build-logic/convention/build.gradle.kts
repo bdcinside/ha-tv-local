@@ -20,8 +20,6 @@ dependencies {
     compileOnly(libs.android.gradle.plugin)
     compileOnly(libs.kotlin.gradle.plugin)
     compileOnly(libs.ksp.gradle.plugin)
-    compileOnly(libs.google.services.plugin)
-    compileOnly(libs.firebase.crashlytics.gradle.plugin)
     implementation(libs.detekt.gradle.plugin)
     implementation(libs.ktlint.gradle.plugin)
     implementation(libs.compose.compiler.gradle)
@@ -70,13 +68,6 @@ gradlePlugin {
                 "convention.source.conventionplugin.core.CodeQualityConventionPlugin"
         }
 
-        //region firebase
-        register("firebase") {
-            id = "convention.firebase"
-            implementationClass =
-                "convention.source.conventionplugin.firebase.FirebaseConventionPlugin"
-        }
-        //endregion firebase
     }
 }
 

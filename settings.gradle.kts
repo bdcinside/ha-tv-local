@@ -16,29 +16,16 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://maven.mozilla.org/maven2/")
         // JitPack hosts the AndroidUSBCamera (libausbc) UVC fallback used by the
         // tv form-factor for USB webcams that don't surface via Camera2.
         maven("https://jitpack.io")
     }
-    components {
-        // GeckoView's module metadata declares play-services-fido as a required
-        // dependency (in its debug runtime variant) which ends up in the foss APK.
-        // Strip all com.google.android.gms transitive deps from GeckoView here so
-        // that the foss build produces a GMS-free APK.
-        withModule("org.mozilla.geckoview:geckoview") {
-            allVariants {
-                withDependencies {
-                    removeAll { it.group == "com.google.android.gms" }
-                }
-            }
-        }
-    }
+
 }
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-rootProject.name = "kite-aos"
+rootProject.name = "ha-tv-local"
 
 includeBuild("build-logic")
 
@@ -46,7 +33,6 @@ include(":common-core")
 include(":common-core-analytics-api")
 include(":common-core-analytics-impl")
 include(":common-core-analytics-provider-console")
-include(":common-core-analytics-provider-firebase")
 
 include(":data-core")
 include(":data-database-api")
@@ -80,6 +66,3 @@ include(":presentation-feature-settings")
 include(":presentation-feature-about")
 include(":presentation-feature-application")
 include(":presentation-feature-host")
-
-
- 

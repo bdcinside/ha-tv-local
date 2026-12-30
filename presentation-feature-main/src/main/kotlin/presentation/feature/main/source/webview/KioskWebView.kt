@@ -1,13 +1,11 @@
 package presentation.feature.main.source.webview
 
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import domain.core.source.model.WebEngineModel
 import presentation.feature.main.source.webview.engine.AndroidWebViewEngine
-import presentation.feature.main.source.webview.engine.GeckoViewEngine
 
 /**
  * Creates and remembers a [KioskEngineState] instance across recompositions.
@@ -28,9 +26,8 @@ public fun rememberKioskEngineState(
 /**
  * Engine-routing composable for the kiosk browser.
  *
- * Delegates to [AndroidWebViewEngine] or [GeckoViewEngine] based on [engineType].
- * Switching [engineType] at runtime tears down the current engine and creates the new one,
- * which causes a full page reload — this is expected behaviour.
+ * Uses the system WebView exclusively; the legacy engine preference is ignored.
+ * The legacy engine parameter is retained to keep existing callers compatible.
  *
  * @param state The [KioskEngineState] managing URL, whitelist, and navigation state.
  * @param engineType Which browser engine to use.
@@ -46,15 +43,6 @@ public fun KioskWebView(
 ) {
     // Recreate the engine from scratch after its renderer process died (see rendererGeneration).
     key(state.rendererGeneration) {
-        when (engineType) {
-            WebEngineModel.AndroidWebView -> AndroidWebViewEngine(state, modifier)
-            // GeckoView's libxul.so requires lutimes (API 26+); fall back to AndroidWebView on
-            // older devices to prevent a fatal dlopen crash on armeabi-v7a API-25 builds.
-            WebEngineModel.GeckoView -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                GeckoViewEngine(state, modifier)
-            } else {
-                AndroidWebViewEngine(state, modifier)
-            }
-        }
+        AndroidWebViewEngine(state, modifier)
     }
 }

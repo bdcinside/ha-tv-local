@@ -1,6 +1,8 @@
 package presentation.feature.main.source.webview.engine
 
 import android.net.http.SslError
+import java.io.ByteArrayInputStream
+import domain.core.source.model.DashboardOriginPolicy
 import android.os.Message
 import android.util.Log
 import android.view.View
@@ -35,8 +37,7 @@ import presentation.feature.main.source.webview.KioskEngineState
  * Android system WebView implementation of the kiosk browser engine.
  *
  * Renders the Home Assistant dashboard using the system WebView with custom settings,
- * JS injection for HA shadow DOM fixes, popup handling, fullscreen video, SSL bypass,
- * and cookie management.
+ * JS injection for HA shadow DOM fixes, fullscreen video and strict local navigation.
  *
  * @param state The [KioskEngineState] managing URL, whitelist, and navigation state.
  * @param modifier Modifier applied to the root [Box].
@@ -52,7 +53,7 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+                WebView.setWebContentsDebuggingEnabled(false)
                 WebView(context).apply {
                     // AndroidView adds the view with WRAP_CONTENT layout params. For a WebView
                     // that switches Chromium to "force zero layout height": the page is laid out
@@ -148,7 +149,7 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                                     }
                                 })();
                                 """.trimIndent(),
-                                setOf("*"),
+                                setOfNotNull(DashboardOriginPolicy.origin(state.url)),
                             )
                         } catch (e: Exception) {
                             Log.w(
@@ -162,12 +163,14 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
                         loadWithOverviewMode = true
                         useWideViewPort = true
                         mediaPlaybackRequiresUserGesture = false
-                        setSupportMultipleWindows(true)
-                        javaScriptCanOpenWindowsAutomatically = true
-                        mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        setSupportMultipleWindows(false)
+                        javaScriptCanOpenWindowsAutomatically = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         userAgentString =
                             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
                             "(KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
@@ -190,81 +193,17 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
 
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest?) {
-                            if (BuildConfig.DEBUG) {
-                                Log.d("AndroidWebViewEngine", "onPermissionRequest: ${request?.resources?.toList()}")
-                            }
-                            request?.grant(request.resources)
+                            request?.deny()
                         }
 
-                        override fun onConsoleMessage(msg: ConsoleMessage?): Boolean {
-                            if (BuildConfig.DEBUG && msg != null) {
-                                val level = when (msg.messageLevel()) {
-                                    ConsoleMessage.MessageLevel.ERROR -> Log.ERROR
-                                    ConsoleMessage.MessageLevel.WARNING -> Log.WARN
-                                    else -> Log.DEBUG
-                                }
-                                Log.println(
-                                    level,
-                                    "AndroidWebViewEngine/JS",
-                                    "${msg.message()} — ${msg.sourceId()}:${msg.lineNumber()}",
-                                )
-                            }
-                            return true
-                        }
+                        override fun onConsoleMessage(msg: ConsoleMessage?): Boolean = true
 
                         override fun onCreateWindow(
                             view: WebView?,
                             isDialog: Boolean,
                             isUserGesture: Boolean,
                             resultMsg: Message?,
-                        ): Boolean {
-                            if (BuildConfig.DEBUG) {
-                                Log.d(
-                                    "AndroidWebViewEngine",
-                                    "onCreateWindow isDialog=$isDialog isUserGesture=$isUserGesture",
-                                )
-                            }
-                            val child = WebView(view!!.context).apply {
-                                // Same WRAP_CONTENT "force zero layout height" quirk as the
-                                // primary WebView above applies to popup windows too.
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                )
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    mediaPlaybackRequiresUserGesture = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                    userAgentString =
-                                        "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 " +
-                                        "(KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onPermissionRequest(request: PermissionRequest?) {
-                                        request?.grant(request.resources)
-                                    }
-
-                                    override fun onCloseWindow(window: WebView?) {
-                                        state.childWebView = null
-                                    }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun onReceivedSslError(
-                                        view: WebView?,
-                                        handler: SslErrorHandler?,
-                                        error: SslError?,
-                                    ) {
-                                        if (state.trustAllSsl) handler?.proceed() else handler?.cancel()
-                                    }
-                                }
-                            }
-                            val transport = resultMsg?.obj as? WebView.WebViewTransport
-                            transport?.webView = child
-                            resultMsg?.sendToTarget()
-                            state.childWebView = child
-                            return true
-                        }
+                        ): Boolean = false
 
                         override fun onCloseWindow(window: WebView?) {
                             state.childWebView = null
@@ -502,14 +441,20 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                             view: WebView?,
                             request: WebResourceRequest?,
                         ): Boolean {
-                            val newUrl = request?.url?.toString() ?: ""
-                            if (newUrl.startsWith("blob:") || newUrl.startsWith("data:")) {
-                                return false
-                            }
-                            if (state.whitelist.isEmpty()) return false
-                            val isAllowed =
-                                state.whitelist.any { domain -> newUrl.contains(domain) }
-                            return !isAllowed
+                            val newUrl = request?.url?.toString() ?: return true
+                            return !DashboardOriginPolicy.allows(state.url, newUrl)
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val target = request?.url?.toString() ?: return null
+                            if (DashboardOriginPolicy.allows(state.url, target)) return null
+                            return WebResourceResponse(
+                                "text/plain", "UTF-8", 403, "Blocked by local policy",
+                                emptyMap(), ByteArrayInputStream(byteArrayOf()),
+                            )
                         }
 
                         override fun onReceivedSslError(
@@ -517,15 +462,15 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                             handler: SslErrorHandler?,
                             error: SslError?,
                         ) {
-                            if (state.trustAllSsl) handler?.proceed() else handler?.cancel()
+                            handler?.cancel()
                         }
                     }
 
                     val cookieManager = CookieManager.getInstance()
                     cookieManager.setAcceptCookie(true)
-                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                    cookieManager.setAcceptThirdPartyCookies(this, false)
 
-                    loadUrl(state.url)
+                    if (DashboardOriginPolicy.origin(state.url) != null) loadUrl(state.url)
                 }
             },
             onRelease = { webView ->
@@ -535,7 +480,12 @@ internal fun AndroidWebViewEngine(state: KioskEngineState, modifier: Modifier = 
                 webView.destroy()
             },
             update = { view ->
-                if (view.url != state.url) {
+                if (DashboardOriginPolicy.origin(state.url) == null) {
+                    if (view.url != "about:blank") {
+                        view.stopLoading()
+                        view.loadUrl("about:blank")
+                    }
+                } else if (view.url != state.url) {
                     view.loadUrl(state.url)
                 }
                 // Give the WebView D-pad focus on TV once it is attached so remote

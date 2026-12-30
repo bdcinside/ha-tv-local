@@ -1,7 +1,7 @@
 [versions]
 #region metadata
 # Constants for app versioning and SDK
-applicationId = "dev.kite.aos"
+applicationId = "de.bdcinside.hatvlocal"
 
 versionCode = "9"
 versionName = "2.3.0"
@@ -11,8 +11,6 @@ minSdk = "25"
 targetSdk = "36"
 #endregion metadata
 
-kmqtt = "1.0.0"
-geckoview = "147.0.20260212191108"
 
 #region general
 # Build tools and language versions
@@ -62,9 +60,6 @@ orbitCompose = "11.0.0"
 orbitCore = "11.0.0"
 orbitViewmodel = "11.0.0"
 
-firebaseBom = "33.15.0"
-googleServices = "4.4.2"
-firebaseCrashlytics = "3.0.3"
 
 [libraries]
 #region Build Tools & Plugins
@@ -167,9 +162,6 @@ androidx-room-compiler = { group = "androidx.room", name = "room-compiler", vers
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-runtime = { group = "androidx.compose.runtime", name = "runtime", version.ref = "runtime" }
 
-kmqtt-common = { group = "io.github.davidepianca98", name = "kmqtt-common-jvm", version.ref = "kmqtt" }
-kmqtt-client = { group = "io.github.davidepianca98", name = "kmqtt-client-jvm", version.ref = "kmqtt" }
-geckoview = { group = "org.mozilla.geckoview", name = "geckoview", version.ref = "geckoview" }
 # UVC (USB webcam) fallback for the tv form-factor. Apache 2.0; kept as a guarded fallback
 # behind Camera2. Resolved from JitPack (see settings.gradle.kts).
 # NB: 3.2.7 is the latest ACTUAL release (see the JitPack maven-metadata). 3.3.3 was never a
@@ -182,14 +174,6 @@ androidusbcamera-libausbc = { group = "com.github.jiangdongguo.AndroidUSBCamera"
 # type isn't on the compile classpath. Add libuvc explicitly so UvcMotionSource can implement it.
 androidusbcamera-libuvc = { group = "com.github.jiangdongguo.AndroidUSBCamera", name = "libuvc", version = "3.2.7" }
 
-#region Firebase
-firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
-firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics-ktx" }
-firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashlytics-ktx" }
-firebase-config = { group = "com.google.firebase", name = "firebase-config-ktx" }
-google-services-plugin = { group = "com.google.gms", name = "google-services", version.ref = "googleServices" }
-firebase-crashlytics-gradle-plugin = { group = "com.google.firebase", name = "firebase-crashlytics-gradle", version.ref = "firebaseCrashlytics" }
-#endregion Firebase
 
 [bundles]
 # Bundles for easier dependency management in gradle files
@@ -212,5 +196,3 @@ io-gitlab-arturbosch-detekt = { id = "io.gitlab.arturbosch.detekt", version.ref 
 org-jlleitschuh-gradle-ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
 # https://mvnrepository.com/artifact/org.jetbrains.kotlin.plugin.serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin
 org-jetbrains-kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-com-google-gms-google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }
-com-google-firebase-crashlytics = { id = "com.google.firebase.crashlytics", version.ref = "firebaseCrashlytics" }

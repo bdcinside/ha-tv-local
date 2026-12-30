@@ -64,7 +64,6 @@ public class AndroidFeatureConventionPlugin : Plugin<Project> {
             // these libraries, so no missingDimensionStrategy is required.
             flavorDimensions += "formfactor"
             productFlavors {
-                create("mobile") { dimension = "formfactor" }
                 create("tv") { dimension = "formfactor" }
             }
         }

@@ -1,6 +1,7 @@
 package presentation.core.platform.source.connection
 
 import android.util.Log
+import domain.core.source.model.DashboardOriginPolicy
 import domain.usecase.api.source.usecase.configuration.ObserveResilienceUseCase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -173,6 +174,7 @@ public class DashboardConnectionMonitor(
      */
     private suspend fun probeBackend(): Boolean = withContext(Dispatchers.IO) {
         val url = dashboardUrl ?: return@withContext false
+        if (DashboardOriginPolicy.origin(url) == null) return@withContext false
         try {
             val uri = URI(url)
             val host = uri.host ?: return@withContext false

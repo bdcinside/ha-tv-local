@@ -71,25 +71,13 @@ public class AndroidApplicationConventionPlugin : Plugin<Project> {
 
             flavorDimensions += listOf("distribution", "formfactor")
             productFlavors {
-                // GeckoView 147+ declares minSdk 26 in its manifest; override here
-                // so the foss variant satisfies the library constraint while gms
-                // (standard Android WebView) can target API 25.
+                // Local-only distribution; no GMS build variant.
                 create("foss") {
                     dimension = "distribution"
                     minSdk = 26
                 }
-                create("gms") { dimension = "distribution" }
 
-                // Second dimension for the Android TV form-factor. Both WebView
-                // engines stay available on TV, so no variantFilter prunes the
-                // matrix: {mobile,tv} x {foss,gms} x {debug,release}. IS_TV lets
-                // the application module seed the runtime form-factor detection
-                // (see AppConfig); feature libraries read it via AppConfig, not
-                // their own BuildConfig.
-                create("mobile") {
-                    dimension = "formfactor"
-                    buildConfigField("boolean", "IS_TV", "false")
-                }
+                // Android TV is the only supported form factor in this fork.
                 create("tv") {
                     dimension = "formfactor"
                     buildConfigField("boolean", "IS_TV", "true")
