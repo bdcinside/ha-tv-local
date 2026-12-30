@@ -6,6 +6,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
@@ -56,9 +57,14 @@ final class DashboardSession {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final String discover, navigate, check, layout;
     private final Runnable pollTask=this::poll;
-    private final Runnable rotateTask=()->step(1);
+    private final Runnable rotateTask=this::rotate;
+    private final Runnable renderTask=this::waitForLayout;
+    private final PlaylistControl playback=new PlaylistControl();
     private boolean closed, loading=true, ready, playing, switching, pollBusy, startPending;
-    private int generation, serial;
+    private boolean displayReady=true, renderBusy;
+    private int generation, serial, renderSerial;
+    private long renderStarted;
+    private String renderTarget="";
     private String current="";
     private List<Panel> catalog=Collections.emptyList();
 
@@ -110,16 +116,28 @@ final class DashboardSession {
                 if(!OriginPolicy.sameOrigin(origin,url)){w.stopLoading();return;}
                 generation++; serial++; switching=false;loading=true;pollBusy=false;
                 current=OriginPolicy.panel(url);
+                if(playing) {
+                    // A router fallback uses the same masked transition as an SPA route.
+                    // Login is allowed to be shown only by MainActivity (Dream has an opaque message).
+                    if("/auth".equals(current))cancelDisplay();
+                    else if(!renderTarget.isEmpty())prepareDisplay(renderTarget);
+                    else if(!startPending&&hasPanel(current))prepareDisplay(current);
+                    else if(startPending)prepareDisplay("");
+                    else cancelDisplay();
+                }
                 setReady(false);
                 handler.removeCallbacks(rotateTask);
                 listener.status("Home Assistant wird geladen …");
+            }
+            @Override public void onPageCommitVisible(WebView w,String url){
+                if(!closed&&OriginPolicy.sameOrigin(origin,url))applyLayout();
             }
             @Override public void onPageFinished(WebView w,String url){
                 if(closed||!OriginPolicy.sameOrigin(origin,url))return;
                 loading=false;current=OriginPolicy.panel(url);
                 CookieManager.getInstance().flush();
-                if(isAuthPage()){listener.status("Bitte in Home Assistant anmelden.");listener.catalogChanged();}
-                kickPoll();
+                if(isAuthPage()){cancelDisplay();listener.status("Bitte in Home Assistant anmelden.");listener.catalogChanged();}
+                applyLayout();kickPoll();
             }
             @Override public void doUpdateVisitedHistory(WebView w,String url,boolean reload){
                 if(!closed&&OriginPolicy.sameOrigin(origin,url)){
@@ -166,6 +184,9 @@ final class DashboardSession {
     boolean isAuthPage(){String u=view.getUrl(); return OriginPolicy.sameOrigin(origin,u)&&"/auth".equals(OriginPolicy.panel(u));}
     boolean isReady(){return ready;}
     boolean isPlaying(){return playing;}
+    boolean isDisplayReady(){return displayReady;}
+    boolean isRotationPaused(){return playback.isPaused();}
+    boolean canPauseRotation(){return playing&&config.rotate&&availableSelection().size()>1;}
     String current(){return current;}
     List<Panel> catalog(){return new ArrayList<>(catalog);}
     List<String> availableSelection(){
@@ -201,7 +222,7 @@ final class DashboardSession {
                 startPending=false;
                 List<String> active=availableSelection();
                 if(!active.isEmpty())show(active.get(0));
-                else{playing=false;listener.status("Keine ausgewählten Dashboards verfügbar.");listener.catalogChanged();}
+                else{playing=false;cancelDisplay();listener.status("Keine ausgewählten Dashboards verfügbar.");listener.catalogChanged();}
             } else if(!wasReady||changed)scheduleRotation();
             applyLayout();
         });
@@ -224,25 +245,83 @@ final class DashboardSession {
         }catch(Exception e){return null;}
     }
     void applyLayout(){
-        if(ready&&samePage())view.evaluateJavascript(layout+"("+config.clean+")",null);
+        // Install the document-local observer as soon as the WebView can evaluate JavaScript.
+        if(samePage())view.evaluateJavascript(layout+"("+config.clean+")",null);
+    }
+    private void prepareDisplay(String path){
+        renderSerial++;renderTarget=path;renderStarted=SystemClock.uptimeMillis();renderBusy=false;
+        handler.removeCallbacks(renderTask);handler.removeCallbacks(rotateTask);
+        displayReady=false;view.setAlpha(0f);listener.catalogChanged();
+        if(!path.isEmpty())handler.post(renderTask);
+    }
+    private void cancelDisplay(){
+        renderSerial++;renderTarget="";renderBusy=false;
+        handler.removeCallbacks(renderTask);displayReady=true;view.setAlpha(1f);
+    }
+    private void waitForLayout(){
+        if(closed||!playing||displayReady||renderTarget.isEmpty())return;
+        // Wait for correct, measured content. A timeout is a visible error, never a header flash.
+        if(SystemClock.uptimeMillis()-renderStarted>20000){
+            String target=renderTarget;renderSerial++;renderBusy=false;
+            listener.status("Dashboard wird nicht vollständig geladen.");
+            // Keep checking a valid selected route in case HA is simply slow to render.
+            // Manual next/previous remains available; never reveal an unmeasured dashboard.
+            if(!closed&&playing&&samePage()&&hasPanel(target)){
+                renderStarted=SystemClock.uptimeMillis();handler.postDelayed(renderTask,1000);
+            }
+            return;
+        }
+        handler.postDelayed(renderTask,150);
+        if(renderBusy||loading||switching||!ready||!samePage())return;
+        final int ticket=renderSerial;
+        final String path=renderTarget;
+        renderBusy=true;
+        view.evaluateJavascript(layout+"("+config.clean+","+JSONObject.quote(path)+")",result->{
+            if(closed||ticket!=renderSerial)return;
+            renderBusy=false;
+            if(!"true".equals(result))return;
+            handler.removeCallbacks(renderTask);
+            // The visual-state callback confirms the styled DOM can be drawn before revealing it.
+            // A bounded fallback avoids a stuck mask on a WebView that suppresses invisible draws.
+            view.postVisualStateCallback(ticket,new WebView.VisualStateCallback(){
+                @Override public void onComplete(long id){reveal(ticket,path);}
+            });
+            handler.postDelayed(()->reveal(ticket,path),500);
+        });
+        handler.postDelayed(()->{if(!closed&&ticket==renderSerial)renderBusy=false;},1000);
+    }
+    private void reveal(int ticket,String path){
+        if(closed||ticket!=renderSerial||displayReady||!playing)return;
+        if(loading||switching||!ready||!samePage()||!path.equals(OriginPolicy.panel(view.getUrl()))){
+            handler.removeCallbacks(renderTask);handler.postDelayed(renderTask,150);return;
+        }
+        displayReady=true;renderTarget="";renderBusy=false;view.setAlpha(1f);
+        listener.catalogChanged();scheduleRotation();
     }
     void start(){
-        playing=true;startPending=true;
-        if(!ready){kickPoll();return;}
+        playing=true;startPending=true;playback.reset();
+        if(!ready){prepareDisplay("");kickPoll();return;}
         List<String> active=availableSelection();
         if(active.isEmpty()){
-            playing=false;startPending=false;listener.status("Bitte mindestens ein verfügbares Dashboard auswählen.");return;
+            playing=false;startPending=false;cancelDisplay();listener.status("Bitte mindestens ein verfügbares Dashboard auswählen.");return;
         }
         startPending=false;show(active.get(0));
     }
     void showOnce(String path){
         if(!ready||!hasPanel(path))return;
-        playing=true;startPending=false;show(path);
+        playing=true;startPending=false;playback.reset();show(path);
     }
     void pause(){
-        playing=false;startPending=false;handler.removeCallbacks(rotateTask);
-        serial++;switching=false;
+        playing=false;startPending=false;playback.reset();handler.removeCallbacks(rotateTask);
+        serial++;switching=false;cancelDisplay();
     }
+    void toggleRotationPause(){setRotationPaused(!playback.isPaused());}
+    void setRotationPaused(boolean value){
+        if(!canPauseRotation())return;
+        playback.setPaused(value);scheduleRotation();listener.catalogChanged();
+    }
+    void previous(){step(-1);}
+    void next(){step(1);}
     void interaction(){if(playing)scheduleRotation();}
     void configChanged(){
         applyLayout();scheduleRotation();
@@ -250,39 +329,49 @@ final class DashboardSession {
     void refresh(){
         if(closed)return;
         if(samePage()){
-            playing=false;startPending=false;loading=true;setReady(false);
+            pause();loading=true;setReady(false);
             listener.status("Dashboard-Liste wird aktualisiert …");
             view.reload();
         }else view.loadUrl(origin+"/");
     }
+    private void rotate(){if(playback.mayRotate(config.rotate,availableSelection().size()))step(1);}
     private void step(int direction){
-        List<String> active=availableSelection();
-        if(!playing||!ready||active.size()<2||switching)return;
-        int idx=active.indexOf(current);
-        show(active.get(idx<0?0:(idx+direction+active.size())%active.size()));
+        if(!playing||!ready||switching||loading)return;
+        String next=PlaylistControl.adjacent(availableSelection(),current,direction);
+        if(next!=null)show(next);
     }
     private void scheduleRotation(){
         handler.removeCallbacks(rotateTask);
-        if(!closed&&playing&&ready&&!loading&&!switching&&config.rotate&&availableSelection().size()>1)
+        if(!closed&&playing&&ready&&displayReady&&!loading&&!switching&&playback.mayRotate(config.rotate,availableSelection().size()))
             handler.postDelayed(rotateTask,config.seconds*1000L);
     }
     private void show(String path){
         if(!ready||switching||!hasPanel(path)||!OriginPolicy.PANEL.matcher(path).matches()||!samePage())return;
         handler.removeCallbacks(rotateTask);
-        if(path.equals(OriginPolicy.panel(view.getUrl()))){current=path;applyLayout();scheduleRotation();return;}
+        if(path.equals(OriginPolicy.panel(view.getUrl()))){current=path;prepareDisplay(path);applyLayout();return;}
         switching=true;
+        // Mask the old view before starting route changes. Mutation observation keeps new
+        // shadow roots styled, and the renderer is unveiled only after layout is confirmed.
+        prepareDisplay(path);applyLayout();
         final int ticket=++serial;
         final int g=generation;
         final String previous=OriginPolicy.panel(view.getUrl());
         String arg=JSONObject.quote(path);
         view.evaluateJavascript(navigate+"("+arg+")",sent->{
             if(closed||ticket!=serial||g!=generation)return;
-            if(!"true".equals(sent)){switching=false;scheduleRotation();return;}
+            if(!"true".equals(sent)){
+                switching=false;
+                if(playing&&ready&&samePage()&&hasPanel(path))view.loadUrl(origin+path);
+                return;
+            }
             verify(path,previous,ticket,g,0);
         });
         // Prevent a hung WebView callback from stopping the playlist permanently.
         handler.postDelayed(()->{
-            if(!closed&&ticket==serial&&g==generation&&switching){switching=false;scheduleRotation();}
+            if(!closed&&ticket==serial&&g==generation&&switching){
+                switching=false;
+                if(playing&&ready&&samePage()&&hasPanel(path))view.loadUrl(origin+path);
+            }
         },4500);
     }
     private void verify(String path,String prior,int ticket,int g,int tries){
@@ -290,7 +379,7 @@ final class DashboardSession {
         view.evaluateJavascript(check+"("+JSONObject.quote(path)+")",result->{
             if(closed||ticket!=serial||g!=generation||!switching)return;
             if("true".equals(result)){
-                current=path;switching=false;applyLayout();listener.catalogChanged();scheduleRotation();
+                current=path;switching=false;applyLayout();listener.catalogChanged();
             }else if(tries<7)handler.postDelayed(()->verify(path,prior,ticket,g,tries+1),250);
             else{
                 switching=false;
@@ -298,7 +387,7 @@ final class DashboardSession {
                 // Only fall back after authorized navigation and only if no unrelated route intervened.
                 if(playing&&ready&&samePage()&&hasPanel(path)&&(actual.equals(path)||actual.equals(prior))){
                     view.loadUrl(origin+path);
-                }else scheduleRotation();
+                }else if(playing&&ready&&hasPanel(actual)){current=actual;prepareDisplay(actual);}
             }
         });
     }

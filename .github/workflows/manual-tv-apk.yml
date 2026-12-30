@@ -32,8 +32,9 @@ jobs:
           set -euo pipefail
           node tests/dashboard-discovery.mjs
           mkdir -p "$RUNNER_TEMP/policy"
-          javac --release 17 -d "$RUNNER_TEMP/policy" app/src/main/java/de/bdcinside/hatvlocal/OriginPolicy.java tests/PolicyTest.java
+          javac --release 17 -d "$RUNNER_TEMP/policy" app/src/main/java/de/bdcinside/hatvlocal/OriginPolicy.java app/src/main/java/de/bdcinside/hatvlocal/PlaylistControl.java tests/PolicyTest.java tests/PlaylistControlTest.java
           java -cp "$RUNNER_TEMP/policy" de.bdcinside.hatvlocal.PolicyTest
+          java -cp "$RUNNER_TEMP/policy" de.bdcinside.hatvlocal.PlaylistControlTest
           java tests/ParseJava.java
 
       - name: Locate and verify Android SDK 36

@@ -12,8 +12,8 @@ android {
         applicationId = "de.bdcinside.hatvlocal"
         minSdk = 25
         targetSdk = 36
-        versionCode = 30000
-        versionName = "0.3.0"
+        versionCode = 30001
+        versionName = "0.3.1"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

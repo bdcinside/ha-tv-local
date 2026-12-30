@@ -82,7 +82,7 @@ assert.equal(invoke(navigate, "/dashboard-no-sidebar"), true);
 function mockRoot(children = {}) {
   const styles = new Map();
   return {
-    styles,
+    styles, children,
     querySelector(selector) {
       return selector.startsWith("#") ? styles.get(selector.slice(1)) : children[selector];
     },
@@ -122,3 +122,49 @@ for (const js of [navigate, checkRoute, sidebar]) {
   assert.ok(!/localStorage|access_token|fetch\(|WebSocket|XMLHttpRequest/.test(js));
 }
 console.log("PASS: internal route, no repeated same-panel navigation, path and permission checks, router acknowledgement, reversible sidebar and header CSS, no network/credential API");
+
+// Exercise the exact render gate and persistent observer: a URL/router acknowledgment
+// alone is not enough; the correct dashboard view must be mounted, with no header offset.
+const watcher = new Map();
+context.MutationObserver = class {
+  constructor(callback) { this.callback = callback; }
+  observe(target) { this.target = target; watcher.set(target, this); }
+  disconnect() { watcher.delete(this.target); }
+};
+location.pathname = "/dashboard-no-sidebar/0";
+hass.panelUrl = "dashboard-no-sidebar";
+const header = {};
+const container = mockRoot();
+dashboard.children["hui-view-container"] = container;
+dashboard.children[".header"] = header;
+let visibleHeader = false, padding = "0px";
+context.getComputedStyle = node => node === header ? { display: visibleHeader ? "block" : "none" } : { paddingTop: padding };
+const layoutFor = (path, clean=true) => vm.runInNewContext(sidebar + "(" + clean + "," + JSON.stringify(path) + ")", context);
+assert.equal(layoutFor("/dashboard-no-sidebar"), false, "container alone is not rendered content");
+container.children["hui-view"] = {};
+assert.equal(layoutFor("/dashboard-no-sidebar"), true);
+assert.match(dashboard.styles.get("ha-tv-local-header").textContent, /--header-height: 0px !important/);
+visibleHeader = true;
+assert.equal(layoutFor("/dashboard-no-sidebar"), false, "never reveal a visible toolbar in clean mode");
+assert.equal(layoutFor("/dashboard-no-sidebar", false), true, "normal mode may retain toolbar");
+visibleHeader = false; padding = "56px";
+assert.equal(layoutFor("/dashboard-no-sidebar"), false, "never reveal the old top padding");
+padding = "0px";
+assert.equal(layoutFor("/dashboard-tv-climate"), false, "never reveal an unrelated route");
+assert.equal(layoutFor("/dashboard-no-sidebar"), true);
+const replacement = mockRoot({"hui-view-container": mockRoot({"hui-view": {}})});
+const oldHui = lovelace.shadowRoot.children["hui-root"];
+lovelace.shadowRoot.children["hui-root"] = { shadowRoot: replacement, panel: {url_path: "dashboard-no-sidebar"} };
+assert.ok(watcher.has(lovelace.shadowRoot), "observe replacement of hui-root");
+watcher.get(lovelace.shadowRoot).callback();
+assert.ok(replacement.styles.has("ha-tv-local-header"), "style new root immediately, without a 2s polling wait");
+assert.equal(dashboard.styles.size, 0, "remove styles from detached roots");
+assert.equal(layoutFor("/dashboard-no-sidebar"), true);
+const mountedHui=lovelace.shadowRoot.children["hui-root"];
+mountedHui.panel.url_path="lovelace";
+assert.equal(layoutFor("/dashboard-no-sidebar"), false, "reject an old Lovelace root after route acknowledgment");
+mountedHui.panel.url_path="dashboard-no-sidebar";
+assert.equal(layoutFor("/dashboard-no-sidebar", false), true);
+assert.equal(watcher.size,0,"disconnect observers when clean mode is turned off");
+assert.equal(replacement.styles.size,0,"no lingering hide rules");
+console.log("PASS: clean view gate, padding and header check, immediate replacement styling, observer cleanup.");

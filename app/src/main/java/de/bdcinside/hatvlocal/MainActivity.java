@@ -67,6 +67,11 @@ public final class MainActivity extends Activity {
             else if(desired==Mode.PLAY)session.start();
         }
     }
+    @Override protected void onResume(){
+        super.onResume();
+        // Read again after the user returns from the system screensaver settings.
+        if(mode==Mode.MENU&&session!=null)renderMenu();
+    }
     @Override protected void onStop(){
         super.onStop();
         // A background activity must not leave a second dashboard running beside a system dream.
@@ -156,7 +161,7 @@ public final class MainActivity extends Activity {
             @Override public void status(String message){
                 status=message;
                 if(mode==Mode.MENU&&session!=null)renderMenu();
-                else if(mode==Mode.LOGIN&&message.contains("nicht erreichbar"))Toast.makeText(MainActivity.this,message,Toast.LENGTH_LONG).show();
+                else if((mode==Mode.LOGIN&&message.contains("nicht erreichbar"))||(mode==Mode.PLAY&&(message.contains("nicht erreichbar")||message.contains("nicht vollständig"))))Toast.makeText(MainActivity.this,message,Toast.LENGTH_LONG).show();
             }
             @Override public void fatal(){
                 session=null;mode=Mode.MENU;status="WebView beendet. Aktualisieren stellt die Verbindung wieder her.";renderMenu();
@@ -246,6 +251,18 @@ public final class MainActivity extends Activity {
               PackageManager.DONT_KILL_APP);
         }catch(RuntimeException e){Toast.makeText(this,"Bildschirmschoner konnte nicht registriert werden.",Toast.LENGTH_LONG).show();}
     }
+    private String dreamStartLabel(){
+        // Android TV normally uses this screen timeout for the idle-to-dream trigger.
+        // Read only: writing it requires special system-settings access, which we do not request.
+        try{
+            long millis=Settings.System.getLong(getContentResolver(),Settings.System.SCREEN_OFF_TIMEOUT,-1L);
+            if(millis>0&&millis<86400000L){
+                long seconds=millis/1000L;
+                return "Start: "+(seconds>=60&&seconds%60==0?seconds/60+" min":Math.max(1,seconds)+" s");
+            }
+        }catch(RuntimeException ignored){}
+        return "System auswählen";
+    }
     private void systemDreamSettings(){
         try{startActivity(new Intent(Settings.ACTION_DREAM_SETTINGS));}
         catch(Exception e){
@@ -283,7 +300,7 @@ public final class MainActivity extends Activity {
         add(dreams,checkbox("Bildschirmschoner","dream",config.dream,true,v->{
             config.dream=v;config.setupDone=true;config.save();setDreamComponent(v);renderMenu();
         }),-2,-2,0,6);
-        add(dreams,button("System auswählen","dreamSystem",this::systemDreamSettings,config.dream),-2,-2,0,8);
+        add(dreams,button(dreamStartLabel(),"dreamSystem",this::systemDreamSettings,config.dream),-2,-2,0,8);
         add(dreams,checkbox("Windy erlauben","windy",config.windy,true,v->{
             config.windy=v;config.save();
             status=v?"Windy: HTTPS-Ressourcen erlaubt; ggf. Aktualisieren.":"Windy gesperrt; Aktualisieren entfernt bereits geladene Inhalte.";
