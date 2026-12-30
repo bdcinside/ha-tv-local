@@ -55,7 +55,7 @@ jobs:
           test -f "$sdk_root/platforms/android-36/android.jar"
           test -d "$sdk_root/build-tools/36.0.0"
 
-      - name: Build standalone APK (optional permanent signing key)
+      - name: Build standalone APK with permanent signing key
         shell: bash
         env:
           HA_TV_KEYSTORE_BASE64: ${{ secrets.HA_TV_KEYSTORE_BASE64 }}
@@ -64,17 +64,16 @@ jobs:
           HA_TV_KEY_PASSWORD: ${{ secrets.HA_TV_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -n "$HA_TV_KEYSTORE_BASE64" ]]; then
-            umask 077
-            export HA_TV_KEYSTORE_PATH="$RUNNER_TEMP/ha-tv-signing.jks"
-            printf '%s' "$HA_TV_KEYSTORE_BASE64" | base64 --decode > "$HA_TV_KEYSTORE_PATH"
-            test -s "$HA_TV_KEYSTORE_PATH"
-            test -n "$HA_TV_KEYSTORE_PASSWORD" && test -n "$HA_TV_KEY_ALIAS" && test -n "$HA_TV_KEY_PASSWORD"
-            trap 'rm -f "$HA_TV_KEYSTORE_PATH"' EXIT
-            echo "Using configured permanent signing key."
-          else
-            echo "::warning::No persistent signing key configured. This debug APK may require uninstalling the previous build."
+          if [[ -z "$HA_TV_KEYSTORE_BASE64" || -z "$HA_TV_KEYSTORE_PASSWORD" || -z "$HA_TV_KEY_ALIAS" || -z "$HA_TV_KEY_PASSWORD" ]]; then
+            echo "::error::Permanent signing secrets are missing or incomplete; refusing to build an APK with a different signature."
+            exit 1
           fi
+          umask 077
+          export HA_TV_KEYSTORE_PATH="$RUNNER_TEMP/ha-tv-signing.jks"
+          trap 'rm -f "$HA_TV_KEYSTORE_PATH"' EXIT
+          printf '%s' "$HA_TV_KEYSTORE_BASE64" | base64 --decode > "$HA_TV_KEYSTORE_PATH"
+          test -s "$HA_TV_KEYSTORE_PATH"
+          echo "Using configured permanent signing key."
           unset HA_TV_KEYSTORE_BASE64
           ./gradlew --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath | tee runtime-dependencies.txt
           if ! grep -Fxq 'No dependencies' runtime-dependencies.txt; then
@@ -83,7 +82,7 @@ jobs:
           fi
           ./gradlew --no-daemon --console=plain :app:assembleDebug --stacktrace
 
-      - name: Verify APK manifest, runtime dependencies and architecture
+      - name: Verify APK signature, manifest and architecture
         shell: bash
         run: |
           set -euo pipefail
@@ -92,7 +91,14 @@ jobs:
           import os, subprocess, zipfile, re, hashlib, shutil
           apk=Path("app/build/outputs/apk/debug/app-debug.apk")
           assert apk.is_file(), f"APK missing: {apk}"
-          aapt=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0/aapt"
+          build_tools=Path(os.environ["ANDROID_HOME"])/"build-tools/36.0.0"
+          signed=subprocess.check_output([str(build_tools/"apksigner"),"verify","--print-certs",str(apk)],text=True)
+          print(signed)
+          fingerprints=[value.replace(":","").upper() for value in re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F:]+)[ \t]*$",signed)]
+          expected="E365BF82660E3DF1152C599479970D752E33BAE706F22167BFB34562F8866E5D"
+          if fingerprints != [expected]:
+              raise SystemExit(f"APK signing certificate mismatch: {fingerprints}; refusing upload.")
+          aapt=build_tools/"aapt"
           permissions=subprocess.check_output([str(aapt),"dump","permissions",str(apk)],text=True)
           print(permissions)
           requested=set(re.findall(r"uses-permission(?:-sdk-\d+)?: name='([^']+)'",permissions))
@@ -112,6 +118,7 @@ jobs:
           shutil.copyfile(apk,target)
           shutil.copyfile("runtime-dependencies.txt",out/"runtime-dependencies.txt")
           (out/"manifest-permissions.txt").write_text(permissions)
+          (out/"signing-certificate.txt").write_text(signed)
           (out/"SHA256SUMS.txt").write_text(hashlib.sha256(target.read_bytes()).hexdigest()+"  "+target.name+"\n")
           PY
 
